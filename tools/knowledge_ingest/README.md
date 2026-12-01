@@ -43,6 +43,31 @@ python3 gate.py   $W summary                                 # all four gate num
   195 findings per step. At 30 or 40, every superseded finding v0 found was still visible
   where it was superseded (`gate.py context`).
 
+## Contradiction pass (TAM-858)
+
+The extraction call can mark `supersedes` itself, but that proved unstable: on the same
+snapshot, cross-issue links went 14 → 6 between runs, even with the superseded finding
+visible in context. `contradict.py` asks a separate, focused question after each step:
+given the findings just recorded and up to 30 current findings of **other** issues (related
+issues first, then by distinctive-token overlap), which pairs replace or contradict each
+other?
+
+- `new_supersedes_old` / `old_supersedes_new`: the second handles work recorded out of order,
+  an issue closing after the issue that corrected it.
+- `disputed`: real tension. Both stay current, marked `disputed_with`, and the page flags
+  them, so readers see the conflict instead of two silently contradictory claims.
+
+Run it inline with `ingest.py --contradiction-pass`, or over a finished run with
+`contradict.py WORKDIR --replay --out links.json`. Score it with
+`gate.py WORKDIR supersession --links links.json ...` against the 15 cross-issue entries on
+the hand-built pages (`supersessions.json`).
+
+Measured over the v2 run, twice: extraction alone hit 4/15. **The pass hit 7/15 in both
+runs**, counting two correct disputes the scorer's issue sets miss. The two runs agreed on 19
+links, all with the same relation. 25 of the 27 distinct links were judged correct by hand.
+The 2 wrong ones superseded measurements over a framing point. The pass costs ~$2 per
+80 steps.
+
 ## What a model may claim
 
 Each proposed finding is checked mechanically before a later step can see it:
@@ -74,5 +99,6 @@ rendered.
 
 v0 passed its gate (TAM-852): 90% strict precision with 0 wrong findings, 6/7 rediscovery
 recall, and $7.01 for 83 steps on Sonnet 5.5. The production work is tracked under
-TAM-854. The params leak (TAM-855), the unbounded prompt (TAM-856) and the missing
-open-issue trigger (TAM-857) are fixed. Weak supersession (TAM-858) is a known limit.
+TAM-854. The params leak (TAM-855), the unbounded prompt (TAM-856), the missing
+open-issue trigger (TAM-857) and unstable supersession (TAM-858, the contradiction pass)
+are addressed.

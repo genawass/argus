@@ -186,6 +186,64 @@ class QuietEventsTest(unittest.TestCase):
         self.assertNotIn("still OPEN", ingest.build_prompt(i, [], dict(row, kind="settle")))
 
 
+import contradict  # noqa: E402
+
+
+class ContradictionPassTest(unittest.TestCase):
+    """TAM-858: a separate pass links findings across issues."""
+
+    def setUp(self):
+        self.new = [finding("F10", "TAM-95", "merged misses are mostly NMS suppression", "2026-08-30T00:00:00Z")]
+        self.old = [finding("F1", "TAM-33", "00041 merging is genuine model fusion, not NMS", "2026-08-20T00:00:00Z"),
+                    finding("F2", "TAM-95", "same-issue finding", "2026-08-29T00:00:00Z"),
+                    finding("F3", "TAM-7", "yolo2e only", "2026-08-19T00:00:00Z", entities=["yolo2e"]),
+                    finding("F4", "TAM-33", "already gone", "2026-08-21T00:00:00Z", status="superseded")]
+        self.issue = {"key": "TAM-95", "parent": None, "subtasks": [], "links": []}
+
+    def test_candidates_exclude_same_issue_other_entity_and_non_current(self):
+        got = [f["id"] for f in contradict.candidates(self.new, self.old, self.issue, {})]
+        self.assertEqual(got, ["F1"])
+
+    def test_validate_rejects_unknown_ids_and_same_issue(self):
+        cands = [self.old[0]]
+        got = contradict.validate([
+            {"new": "F10", "old": "F1", "relation": "disputed", "reason": "r"},
+            {"new": "F10", "old": "F2", "relation": "disputed", "reason": "not a candidate"},
+            {"new": "F99", "old": "F1", "relation": "disputed", "reason": "unknown new"},
+            {"new": "F10", "old": "F1", "relation": "contradicts", "reason": "bad relation"},
+        ], self.new, cands)
+        self.assertEqual([l["valid"] for l in got], [True, False, False, False])
+
+    def test_apply_each_relation(self):
+        def fresh():
+            a = finding("A", "TAM-95", "a", "2026-08-30T00:00:00Z")
+            b = finding("B", "TAM-33", "b", "2026-08-20T00:00:00Z")
+            return {"A": a, "B": b}
+        for rel, a_status, b_status in (("new_supersedes_old", "current", "superseded"),
+                                        ("old_supersedes_new", "superseded", "current"),
+                                        ("disputed", "current", "current")):
+            by = fresh()
+            n = contradict.apply([{"new": "A", "old": "B", "relation": rel, "valid": True}], by)
+            self.assertEqual((n, by["A"]["status"], by["B"]["status"]), (1, a_status, b_status), rel)
+        by = fresh()
+        contradict.apply([{"new": "A", "old": "B", "relation": "disputed", "valid": True}], by)
+        self.assertEqual((by["A"]["disputed_with"], by["B"]["disputed_with"]), (["B"], ["A"]))
+
+    def test_invalid_links_are_not_applied(self):
+        by = {"A": finding("A", "TAM-95", "a", "x"), "B": finding("B", "TAM-33", "b", "x")}
+        self.assertEqual(contradict.apply([{"new": "A", "old": "B", "relation": "disputed",
+                                            "valid": False}], by), 0)
+
+    def test_state_before_replays_earlier_pass_links(self):
+        F = [finding("F1", "TAM-33", "x", "2026-08-20T00:00:00Z"),
+             finding("F2", "TAM-95", "y", "2026-08-25T00:00:00Z")]
+        links = [{"new": "F2", "old": "F1", "relation": "new_supersedes_old", "valid": True}]
+        st = {f["id"]: f["status"] for f in contradict.state_before(F, "2026-08-26T00:00:00Z", links)}
+        self.assertEqual(st, {"F1": "superseded", "F2": "current"})
+        st = {f["id"]: f["status"] for f in contradict.state_before(F, "2026-08-24T00:00:00Z", links)}
+        self.assertEqual(st, {"F1": "current"})        # F2 not recorded yet
+
+
 class CheckTest(unittest.TestCase):
     def run_check(self, r, findings=()):
         text = norm(ingest.digest(ISSUE, CUT))

@@ -260,6 +260,8 @@ def main():
     ap.add_argument("--context-limit", type=int, default=40,
                     help="most prior findings shown per step; 0 shows all (v0 behaviour)")
     ap.add_argument("--max-budget-usd", type=float, default=None, help="per call")
+    ap.add_argument("--contradiction-pass", action="store_true",
+                    help="after each step, run contradict.py's focused pass (TAM-858)")
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--claude-bin", default=os.environ.get("TAM_KI_CLAUDE_BIN")
                     or os.environ.get("CLAUDE_CODE_EXECPATH") or "claude")
@@ -319,6 +321,20 @@ def main():
                 for sid in sup:
                     old = next(f for f in findings if f["id"] == sid)
                     old["status"], old["superseded_by"] = "superseded", fid
+        pass_links = []
+        if args.contradiction_pass:
+            # Imported here: contradict imports this module.
+            import contradict
+            new = [f for f in findings if f["source"] == key and f["settled_at"] == row["settled_at"]
+                   and f["status"] == "current"]
+            cands = contradict.candidates(new, findings, issue, issues) if new else []
+            if cands:
+                rel, pmeta = call_claude_cli(contradict.render(new, cands),
+                                             (HERE / "prompts" / "contradict.md").read_text(),
+                                             (HERE / "prompts" / "contradict_schema.json").read_text(), args)
+                pass_links = contradict.validate(rel.get("relations") or [], new, cands)
+                contradict.apply(pass_links, {f["id"]: f for f in findings})
+                meta["pass_cost_usd"] = pmeta.get("cost_usd")
         processed.add(step)
         write_json(W / "findings.json", findings)
         write_json(W / "processed.json", sorted(processed))
@@ -327,7 +343,7 @@ def main():
                                  "prompt_chars": len(system) + len(prompt),
                                  "shown": shown, "context_limit": args.context_limit,
                                  "proposed": len(data.get("findings") or []),
-                                 "accepted": added, **meta}) + "\n")
+                                 "accepted": added, "pass_links": pass_links, **meta}) + "\n")
         u = meta.get("usage") or {}
         print(f"{step}: {added}/{len(data.get('findings') or [])} accepted | "
               f"in {u.get('input_tokens')} (+cache {u.get('cache_read_input_tokens')}) "
