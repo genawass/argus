@@ -348,9 +348,13 @@ class RemoteService:
                              params={"latest": "1"})
         return data
 
-    def recent_events(self, since, limit=500):
-        data, _ = self._call("GET", "/api/events",
-                             params={"since": since, "limit": limit})
+    def recent_events(self, since, limit=500, until=None, before=None):
+        params = {"since": since, "limit": limit}
+        if until:
+            params["until"] = until
+        if before is not None:
+            params["before"] = before
+        data, _ = self._call("GET", "/api/events", params=params)
         return [Event.from_dict(e) for e in data]
 
     def metric_trend(self, key, name, window=10):
