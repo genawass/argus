@@ -11,7 +11,8 @@ Stdlib only. One model call per step, through headless Claude Code.
 ```sh
 source /mnt/datasets/tam/env.sh                              # TAM_API_URL, TAM_API_TOKEN
 W=~/ki-work                                                  # keep the workdir out of the repo
-python3 fetch.py  $W --entities yolo2e,navy                  # snapshot + settle events
+python3 fetch.py  $W --entities yolo2e,navy                  # snapshot + ingest steps
+python3 fetch.py  $W --reorder --quiet-hours 24             # rebuild steps, same snapshot
 python3 ingest.py $W --backend dry --until 2026-12-01T00:00:00Z          # prompts only, free
 python3 ingest.py $W --backend claude-cli --model <model> --until ...    # the paid run
 python3 render.py $W                                         # pages/<entity>.md
@@ -21,13 +22,51 @@ python3 gate.py   $W summary                                 # all four gate num
 
 ## How it simulates production
 
-- **One step per settle event**, not per issue. A reopened issue is ingested again each time
-  it settles, because production would do the same.
+- **One step per trigger event**, not per issue. Two triggers make a step:
+  - **settle:** the issue reached review, done or cancelled, every time it did. A reopened
+    issue is ingested again when it settles again, as production would do.
+  - **quiet** (TAM-857): an issue's comments went quiet for `--quiet-hours` (default 24;
+    0 = settle-only) while it was still open. Scanner comments don't count as activity, and
+    a quiet point inside a settle's window is skipped. Without it, knowledge in issues
+    that never close is invisible: TAM-139, frozen in backlog, held a trap re-hit by
+    TAM-196. On the pilot, 24h adds 23 steps to the 86 settle steps and makes all 7
+    rediscovery cases reachable in time.
 - **Each step sees the issue as it was at that moment**: comments, status moves and metric
-  points up to the settle time. Params carry no timestamp, so they are shown as they are now,
-  which is a small leak. Targets are shown as definitions only.
-- **Each call sees the entity's findings accumulated so far**, so `supersedes` is detected
-  the way it would be in production. Nothing is re-read.
+  points up to the settle time. A param is shown only if it was last set at or before the
+  settle. Its value is then exactly what it was, reconstructed from the `set_params` audit
+  events (TAM-855). Targets are shown as definitions only.
+- **Each call sees the relevant findings accumulated so far**, so `supersedes` is detected
+  the way it would be in production. Nothing is re-read. The context is capped
+  (`--context-limit`, default 40; 0 shows all). Findings from related issues (parent,
+  siblings, subtasks, links, the issue's own earlier settles) come first, and the rest are
+  filled by distinctive-token overlap with the issue (TAM-856). Unbounded, v0 showed up to
+  195 findings per step. At 30 or 40, every superseded finding v0 found was still visible
+  where it was superseded (`gate.py context`).
+
+## Contradiction pass (TAM-858)
+
+The extraction call can mark `supersedes` itself, but that proved unstable: on the same
+snapshot, cross-issue links went 14 → 6 between runs, even with the superseded finding
+visible in context. `contradict.py` asks a separate, focused question after each step:
+given the findings just recorded and up to 30 current findings of **other** issues (related
+issues first, then by distinctive-token overlap), which pairs replace or contradict each
+other?
+
+- `new_supersedes_old` / `old_supersedes_new`: the second handles work recorded out of order,
+  an issue closing after the issue that corrected it.
+- `disputed`: real tension. Both stay current, marked `disputed_with`, and the page flags
+  them, so readers see the conflict instead of two silently contradictory claims.
+
+Run it inline with `ingest.py --contradiction-pass`, or over a finished run with
+`contradict.py WORKDIR --replay --out links.json`. Score it with
+`gate.py WORKDIR supersession --links links.json ...` against the 15 cross-issue entries on
+the hand-built pages (`supersessions.json`).
+
+Measured over the v2 run, twice: extraction alone hit 4/15. **The pass hit 7/15 in both
+runs**, counting two correct disputes the scorer's issue sets miss. The two runs agreed on 19
+links, all with the same relation. 25 of the 27 distinct links were judged correct by hand.
+The 2 wrong ones superseded measurements over a framing point. The pass costs ~$2 per
+80 steps.
 
 ## What a model may claim
 
@@ -45,9 +84,8 @@ rendered.
 
 ## Known limits
 
-- **Issues that never settle are never ingested.** Knowledge in comments on a long-open
-  issue (TAM-139, for example) is invisible to ingest-on-close. Production needs a second
-  trigger, such as new comments, or a periodic pass over open issues.
+- **An issue with no comments and no settle is never ingested.** On the pilot that is 1
+  issue of 52.
 - **Headless Claude Code cannot run with `--bare`** unless an API key is set, so each call
   still reads the user-level `CLAUDE.md`. Calls run with no tools, no MCP and no skills, in
   an empty directory, so that text can't make the model do anything; it only costs tokens.
@@ -61,5 +99,6 @@ rendered.
 
 v0 passed its gate (TAM-852): 90% strict precision with 0 wrong findings, 6/7 rediscovery
 recall, and $7.01 for 83 steps on Sonnet 5.5. The production work is tracked under
-TAM-854. The params leak (TAM-855), the unbounded prompt (TAM-856), the missing open-issue
-trigger (TAM-857) and weak supersession (TAM-858) are known v0 limits.
+TAM-854. The params leak (TAM-855), the unbounded prompt (TAM-856), the missing
+open-issue trigger (TAM-857) and unstable supersession (TAM-858, the contradiction pass)
+are addressed.

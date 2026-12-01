@@ -5,6 +5,8 @@
     python3 gate.py WORKDIR cases             # recall of the 7 rediscovery cases
     python3 gate.py WORKDIR cost              # tokens, cost and time
     python3 gate.py WORKDIR summary           # all of it, plus review.json verdicts if present
+    python3 gate.py WORKDIR context           # context-selector check against an unbounded run
+    python3 gate.py WORKDIR supersession --links L.json ...   # vs the 15 hand-page entries
 
 Precision is judged by a person (or a reviewer who did not write the findings), not by
 this script: it only draws a fixed-seed sample and lays each finding next to its source.
@@ -50,7 +52,7 @@ def sample(W, n):
 
 def cases(W):
     findings, order = load(W)
-    first_settle = {}
+    first_settle = {}              # first ingest step of any kind (settle or quiet)
     for r in order:
         first_settle.setdefault(r["key"], r["settled_at"])
     cfg = read_json(HERE / "cases.json")["cases"]
@@ -96,6 +98,92 @@ def cost(W):
     return {"calls": len(ok), "input_tokens": tin, "output_tokens": tout, "usd": usd}
 
 
+def pool_before(findings, at):
+    """Findings as they stood just before `at`: later ones dropped, statuses rewound."""
+    import copy
+    prior = [copy.deepcopy(f) for f in findings if f["settled_at"] < at]
+    for f in prior:
+        f["status"] = "rejected" if f["status"] == "rejected" else "current"
+    by_id = {f["id"]: f for f in prior}
+    for f in prior:
+        for sid in f.get("supersedes") or []:
+            if sid in by_id:
+                by_id[sid]["status"] = "superseded"
+    return prior
+
+
+def context(W, limits):
+    """Offline check of the context selector (TAM-856), from an unbounded run's findings.
+
+    For every supersession that run made, would the superseded finding still have been
+    shown at the step that superseded it, under each cap? Also: how many findings each step
+    would see. No model calls.
+    """
+    from ingest import select_findings
+    findings, order = load(W)
+    issues = {p.stem: read_json(p) for p in (W / "issues").glob("*.json")}
+    rows = {(r["key"], r["settled_at"]): r for r in order}
+    pairs = [(old, new) for new in findings for old in findings
+             if old["id"] in (new.get("supersedes") or [])]
+    for lim in limits:
+        kept, sizes = 0, []
+        for old, new in pairs:
+            issue = read_json(W / "issues" / f"{new['source']}.json")
+            text = digest(issue, new["settled_at"])
+            sel = select_findings(pool_before(findings, new["settled_at"]), issue, issues, lim, text)
+            kept += old["id"] in {f["id"] for f in sel}
+        for (key, at), r in rows.items():
+            issue = read_json(W / "issues" / f"{key}.json")
+            sizes.append(len(select_findings(pool_before(findings, at), issue, issues, lim,
+                                             digest(issue, at))))
+        sizes.sort()
+        print(f"limit {lim or 'all':>3}: superseded finding still visible {kept}/{len(pairs)} | "
+              f"shown per step median {sizes[len(sizes) // 2]}, max {sizes[-1]}")
+
+
+def step_links(findings):
+    """The extraction call's own supersessions, as links."""
+    by = {f["id"]: f for f in findings}
+    return [{"new": f["id"], "old": s, "relation": "new_supersedes_old", "valid": True}
+            for f in findings for s in f.get("supersedes") or [] if s in by]
+
+
+def supersession(W, link_files):
+    """Cross-issue supersession/dispute recall against the 15 hand-page entries (TAM-858).
+
+    Scores the extraction call's own links, then each contradiction-pass links file on top
+    of them. Lists every cross-issue link so its precision can be judged by hand.
+    """
+    findings, _ = load(W)
+    by = {f["id"]: f for f in findings}
+    entries = read_json(HERE / "supersessions.json")["entries"]
+
+    def score(links):
+        cross = [l for l in links if l["valid"] and by[l["new"]]["source"] != by[l["old"]]["source"]]
+        hit = {}
+        for e in entries:
+            rx = re.compile(e["keywords"], re.I)
+            for l in cross:
+                s = {by[l["new"]]["source"], by[l["old"]]["source"]}
+                if (s & set(e["a"]) and s & set(e["b"]) and len(s) == 2
+                        and rx.search(by[l["new"]]["claim"] + " " + by[l["old"]]["claim"])):
+                    hit.setdefault(e["id"], []).append(l)
+        return cross, hit
+
+    base = step_links(findings)
+    runs = [("extraction only", base)]
+    for path in link_files:
+        runs.append((f"+ pass {Path(path).name}", base + read_json(path)["links"]))
+    for name, links in runs:
+        cross, hit = score(links)
+        rel = {}
+        for l in cross:
+            rel[l["relation"]] = rel.get(l["relation"], 0) + 1
+        print(f"{name:28} cross-issue links {len(cross):3} {rel} | hand entries hit "
+              f"{len(hit)}/{len(entries)}: {', '.join(sorted(hit))}")
+    return runs
+
+
 def summary(W):
     findings, _ = load(W)
     st = {s: sum(f["status"] == s for f in findings) for s in ("current", "superseded", "rejected")}
@@ -117,12 +205,16 @@ def summary(W):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("workdir")
-    ap.add_argument("cmd", choices=["sample", "cases", "cost", "summary"])
+    ap.add_argument("cmd", choices=["sample", "cases", "cost", "summary", "context", "supersession"])
     ap.add_argument("--n", type=int, default=50)
+    ap.add_argument("--limits", default="0,20,30,40,60", help="context: caps to compare")
+    ap.add_argument("--links", nargs="*", default=[], help="supersession: contradiction-pass outputs")
     a = ap.parse_args()
     W = Path(a.workdir)
     {"sample": lambda: sample(W, a.n), "cases": lambda: cases(W),
-     "cost": lambda: cost(W), "summary": lambda: summary(W)}[a.cmd]()
+     "cost": lambda: cost(W), "summary": lambda: summary(W),
+     "context": lambda: context(W, [int(x) for x in a.limits.split(",")]),
+     "supersession": lambda: supersession(W, a.links)}[a.cmd]()
 
 
 if __name__ == "__main__":

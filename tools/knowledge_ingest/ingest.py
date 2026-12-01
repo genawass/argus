@@ -7,9 +7,10 @@
 Each step is one settle event (see fetch.py). The call sees the issue as it was at that
 moment -- comments, status moves and metric points up to the settle time -- plus the
 entity's findings accumulated so far, exactly as an incremental job in production would;
-nothing is re-read. Params carry no timestamp and are shown as they are now (a small leak);
-targets are shown as definitions only, since their met/not-met status is today's. Every proposed finding is checked
-mechanically before it can be shown to a later call:
+nothing is re-read. Params are shown only if they were last set at or before the step (see
+params_as_of); targets are shown as definitions only, since their met/not-met status is
+today's. Every proposed finding is checked mechanically before it can be shown to a later
+call:
 
   quote_ok        the quote appears verbatim (whitespace/case-insensitive) in the issue
   numbers         every number in the claim appears in the issue (as of the step) or its metrics/params
@@ -25,7 +26,9 @@ and for --backend dry, prompts/<KEY>.txt.
 
 import argparse
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -38,6 +41,32 @@ from common import KINDS, SCANNER, norm, numbers_in, read_json, write_json  # no
 
 KINDS_ALL = KINDS + ("pitfall",)
 MAX_ISSUE_CHARS = 60000
+
+
+def params_as_of(issue, cutoff=None):
+    """Params whose value at `cutoff` is known: those last set at or before it.
+
+    The param table keeps only each name's latest value, but every set_params call writes
+    an audit event naming the params it set. A param whose last setting is at or before the
+    cutoff therefore still holds the value it had then. One set later had its value at the
+    cutoff overwritten, or did not exist yet; either way it is unknown and is left out. A
+    param with no setting event at all is left out too: its time cannot be established.
+
+    Showing current params at every step was the leak behind TAM-852's F112, a claim that
+    a fix "shipped" taken from params written after the step (TAM-855).
+    """
+    params = issue.get("params") or {}
+    if cutoff is None:
+        return dict(params)
+    last_set = {}
+    for e in issue.get("history") or []:
+        if e.get("field") != "params" or not e.get("at"):
+            continue
+        for name in (e.get("new") or "").split(","):
+            name = name.strip()
+            if name and e["at"] > last_set.get(name, ""):
+                last_set[name] = e["at"]
+    return {k: v for k, v in params.items() if k in last_set and last_set[k] <= cutoff}
 
 
 def digest(issue, cutoff=None):
@@ -53,8 +82,9 @@ def digest(issue, cutoff=None):
         parts += ["", "STATUS HISTORY:"]
         parts += [f"- {e['at']} {e.get('actor')}: {e.get('old')} -> {e.get('new')}"
                   + (f" ({e['note']})" if e.get("note") else "") for e in moves]
-    if issue.get("params"):
-        parts += ["", "PARAMS: " + json.dumps(issue["params"], ensure_ascii=False)]
+    params = params_as_of(issue, cutoff)
+    if params:
+        parts += ["", "PARAMS: " + json.dumps(params, ensure_ascii=False)]
     latest = {}
     for m in sorted(issue.get("metrics_all") or [], key=lambda m: (m.get("at") or "", m.get("step") or -1)):
         if upto(m.get("at")):
@@ -77,27 +107,99 @@ def digest(issue, cutoff=None):
 
 def numeric_context(issue, cutoff=None):
     pts = [m for m in issue.get("metrics_all") or [] if cutoff is None or (m.get("at") or "") <= cutoff]
-    return numbers_in(json.dumps(issue.get("params") or {}) + json.dumps(pts))
+    # Same cutoff as the digest: a later param value must not "verify" a number either.
+    return numbers_in(json.dumps(params_as_of(issue, cutoff)) + json.dumps(pts))
 
 
-def shown_findings(findings, entities):
-    """Current, accepted findings for these entities, compact, for the prompt."""
-    lines = []
-    for f in findings:
-        if f["status"] != "current" or not set(f["entities"]) & set(entities):
+STOP = set("""this that with from were have been they them their there which when what will would
+could should also into only than then over under after before about while where these those such
+each more most some other same does done using used issue issues finding findings result results
+because between against without within still being both very much many make made""".split())
+TOKEN_RE = re.compile(r"[a-z0-9_][a-z0-9_.\-/]{2,}")
+
+
+def tokens(text):
+    """Distinctive tokens: job ids, config keys, numbers, rare words. Not plain short words."""
+    out = set()
+    for t in TOKEN_RE.findall((text or "").lower()):
+        t = t.strip(".-/")
+        if len(t) < 4 or t in STOP:
             continue
-        lines.append(f"{f['id']} [{f['kind']}] ({', '.join(f['entities'])}; {f['source']}): {f['claim']}")
+        if t.isalpha() and len(t) < 6:
+            continue
+        out.add(t)
+    return out
+
+
+def related_keys(issue, issues):
+    """The issue, its parent, its siblings under that parent, its subtasks and its links."""
+    keys = {issue["key"]}
+    parent = issue.get("parent")
+    if parent:
+        keys.add(parent)
+        keys |= {k for k, i in issues.items() if i.get("parent") == parent}
+    keys |= {s["key"] if isinstance(s, dict) else s for s in issue.get("subtasks") or []}
+    keys |= {l.get("to") for l in issue.get("links") or [] if l.get("to")}
+    return keys
+
+
+def select_findings(findings, issue, issues, limit, text):
+    """The current findings this step should see, at most `limit` (0 = all, as in v0).
+
+    v0 showed every current finding for the issue's entities, so the prompt grew with the
+    knowledge base: up to 215 findings and ~94k characters on late steps (TAM-856). The
+    selection keeps what supersession needs most -- findings from related issues, where a
+    later issue usually overturns an earlier one -- and fills the rest by distinctive-token
+    overlap with the issue text, weighted by rarity across the pool.
+    """
+    ents = set(issue["entities"])
+    pool = [f for f in findings if f["status"] == "current" and set(f["entities"]) & ents]
+    if limit <= 0 or len(pool) <= limit:
+        return pool
+    rel = related_keys(issue, issues)
+    structural = sorted((f for f in pool if f["source"] in rel),
+                        key=lambda f: f["settled_at"], reverse=True)[:limit]
+    chosen = {f["id"] for f in structural}
+    want = tokens(text)
+    df = {}
+    toks = {f["id"]: tokens(f["claim"]) for f in pool}
+    for ts in toks.values():
+        for t in ts:
+            df[t] = df.get(t, 0) + 1
+    n = len(pool)
+    scored = sorted(((sum(math.log(n / df[t]) for t in toks[f["id"]] & want), f["settled_at"], f["id"])
+                     for f in pool if f["id"] not in chosen), reverse=True)
+    for score, _, fid in scored:
+        if len(chosen) >= limit or score <= 0:
+            break
+        chosen.add(fid)
+    # Stable order (by id, i.e. by time) so the same findings render the same way each step.
+    return [f for f in pool if f["id"] in chosen]
+
+
+def shown_findings(selected):
+    """Selected findings, compact, for the prompt."""
+    lines = [f"{f['id']} [{f['kind']}] ({', '.join(f['entities'])}; {f['source']}): {f['claim']}"
+             for f in selected]
     return "\n".join(lines) or "(none yet)"
 
 
-def build_prompt(issue, findings, row):
+def build_prompt(issue, findings, row, issues=None, limit=0):
     ents = issue["entities"]
-    again = (f" This is settle {row['settle_n']} of {row['settles']}: findings already taken "
-             f"from this issue are in <findings>; add only what is new or changed."
-             if row.get("settle_n", 1) > 1 else "")
+    text = digest(issue, row["settled_at"])
+    selected = select_findings(findings, issue, issues or {}, limit, text)
+    n = row.get("n", row.get("settle_n", 1))
+    again = (" This issue was ingested before: findings already taken from it are in "
+             "<findings>; add only what is new or changed." if n > 1 else "")
+    if row.get("kind") == "quiet":
+        # TAM-857: a quiet-period step on an issue that has not settled.
+        again += (" The issue is still OPEN: its comments went quiet, but the work is not "
+                  "closed. Record only what its comments have established -- measured "
+                  "results, disproved hypotheses, traps actually hit -- not plans, open "
+                  "questions or provisional guesses.")
     return (f"Entities this issue touches: {', '.join(ents)}.{again}\n\n"
-            f"<findings>\n{shown_findings(findings, ents)}\n</findings>\n\n"
-            f"<issue>\n{digest(issue, row['settled_at'])}\n</issue>\n")
+            f"<findings>\n{shown_findings(selected)}\n</findings>\n\n"
+            f"<issue>\n{text}\n</issue>\n")
 
 
 def call_claude_cli(prompt, system, schema, args):
@@ -155,7 +257,11 @@ def main():
     ap.add_argument("--model", default=None)
     ap.add_argument("--until", default=None, help="only issues settled before this ISO time")
     ap.add_argument("--limit", type=int, default=None, help="process at most N more issues")
+    ap.add_argument("--context-limit", type=int, default=40,
+                    help="most prior findings shown per step; 0 shows all (v0 behaviour)")
     ap.add_argument("--max-budget-usd", type=float, default=None, help="per call")
+    ap.add_argument("--contradiction-pass", action="store_true",
+                    help="after each step, run contradict.py's focused pass (TAM-858)")
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--claude-bin", default=os.environ.get("TAM_KI_CLAUDE_BIN")
                     or os.environ.get("CLAUDE_CODE_EXECPATH") or "claude")
@@ -170,18 +276,21 @@ def main():
     system = (HERE / "prompts" / "ingest.md").read_text()
     schema = (HERE / "prompts" / "schema.json").read_text()
     findings = read_json(W / "findings.json", [])
+    issues = {p.stem: read_json(p) for p in (W / "issues").glob("*.json")}
     processed = set(read_json(W / "processed.json", []))
     done_now = 0
 
     for row in order:
         key = row["key"]
-        step = f"{key}#{row.get('settle_n', 1)}"
+        step = f"{key}#{row.get('n', row.get('settle_n', 1))}"
         if step in processed and args.backend != "dry":
             continue
         if args.limit is not None and done_now >= args.limit:
             break
         issue = read_json(W / "issues" / f"{key}.json")
-        prompt = build_prompt(issue, findings, row)
+        prompt = build_prompt(issue, findings, row, issues, args.context_limit)
+        shown = len(select_findings(findings, issue, issues, args.context_limit,
+                                    digest(issue, row["settled_at"])))
         if args.backend == "dry":
             (W / "prompts").mkdir(parents=True, exist_ok=True)
             (W / "prompts" / f"{step.replace('#', '_')}.txt").write_text(system + "\n\n" + prompt)
@@ -212,14 +321,29 @@ def main():
                 for sid in sup:
                     old = next(f for f in findings if f["id"] == sid)
                     old["status"], old["superseded_by"] = "superseded", fid
+        pass_links = []
+        if args.contradiction_pass:
+            # Imported here: contradict imports this module.
+            import contradict
+            new = [f for f in findings if f["source"] == key and f["settled_at"] == row["settled_at"]
+                   and f["status"] == "current"]
+            cands = contradict.candidates(new, findings, issue, issues) if new else []
+            if cands:
+                rel, pmeta = call_claude_cli(contradict.render(new, cands),
+                                             (HERE / "prompts" / "contradict.md").read_text(),
+                                             (HERE / "prompts" / "contradict_schema.json").read_text(), args)
+                pass_links = contradict.validate(rel.get("relations") or [], new, cands)
+                contradict.apply(pass_links, {f["id"]: f for f in findings})
+                meta["pass_cost_usd"] = pmeta.get("cost_usd")
         processed.add(step)
         write_json(W / "findings.json", findings)
         write_json(W / "processed.json", sorted(processed))
         with open(W / "calls.jsonl", "a") as fh:
             fh.write(json.dumps({"step": step, "key": key, "settled_at": row["settled_at"],
                                  "prompt_chars": len(system) + len(prompt),
+                                 "shown": shown, "context_limit": args.context_limit,
                                  "proposed": len(data.get("findings") or []),
-                                 "accepted": added, **meta}) + "\n")
+                                 "accepted": added, "pass_links": pass_links, **meta}) + "\n")
         u = meta.get("usage") or {}
         print(f"{step}: {added}/{len(data.get('findings') or [])} accepted | "
               f"in {u.get('input_tokens')} (+cache {u.get('cache_read_input_tokens')}) "
