@@ -128,8 +128,8 @@ class Service:
     def history(self, key, limit=200):
         return events.history(self.conn, (key or "").strip().upper(), limit)
 
-    def recent_events(self, since, limit=500):
-        return events.recent(self.conn, since, limit)
+    def recent_events(self, since, limit=500, until=None, before=None):
+        return events.recent(self.conn, since, limit, until=until, before=before)
 
     # -- query ------------------------------------------------------------
     def list_issues(self, f=None, **kw):

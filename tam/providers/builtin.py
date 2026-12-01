@@ -6,6 +6,7 @@ REST API -- Encord, GCP, Vertex AI, a CI server -- with configuration rather
 than code.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -17,7 +18,8 @@ import urllib.request
 from .. import parsers
 from ..shell import run, sh, ssh
 from . import (FAILED, MISSING, PENDING, PRESENT, RUNNING, STOPPED, SUCCEEDED,
-               UNKNOWN, UNREACHABLE, Observation, Provider, register)
+               TERMINAL, UNKNOWN, UNREACHABLE, Observation, Provider,
+               register)
 
 
 def _read_text(path, host=None, cap=400_000, lines=4000):
@@ -27,9 +29,18 @@ def _read_text(path, host=None, cap=400_000, lines=4000):
     # path can come from an untrusted source (a Slurm StdOut= belonging to
     # another user's job), so anything short of single-quote quoting is a shell
     # injection into the host running the scan.
-    script = f"tail -c {cap} {shlex.quote(path)} 2>/dev/null | tail -n {lines}"
+    #
+    # Returns None when the file could not be read -- missing, unreadable, or
+    # the read timed out -- and "" only for a file that really is empty. The
+    # difference matters: "no abort pattern in the log" and "could not look at
+    # the log" lead to opposite verdicts (TAM-850).
+    q = shlex.quote(path)
+    script = (f"[ -r {q} ] || exit 3; "
+              f"tail -c {cap} {q} 2>/dev/null | tail -n {lines}")
     rc, out, _ = ssh(host, script) if host else sh(script)
-    return out if (rc == 0 or out) else ""
+    if rc == 0:
+        return out
+    return out or None
 
 
 def _extract(watch, text):
@@ -50,6 +61,16 @@ SLURM_STATES = {
     "NODE_FAIL": FAILED, "BOOT_FAIL": FAILED, "DEADLINE": FAILED,
     "CANCELLED": STOPPED, "PREEMPTED": STOPPED, "REVOKED": STOPPED,
 }
+
+
+def _config_key(cfg):
+    """A short fingerprint of a watch's config: editing it unsettles a verdict."""
+    blob = json.dumps(cfg or {}, sort_keys=True, default=str)
+    return hashlib.sha1(blob.encode()).hexdigest()[:12]
+
+
+def _same_verdict(a, b):
+    return a.get("native") == b.get("native") and a.get("config") == b.get("config")
 
 
 class SlurmProvider(Provider):
@@ -88,20 +109,54 @@ class SlurmProvider(Provider):
     def _with_metrics(self, watch, native, detail):
         state = SLURM_STATES.get(native.upper(), UNKNOWN)
         cfg = self.config_of(watch)
+        previous = watch.get("detail") or {}
+        patterns = cfg.get("state_patterns") or {}
+        finished = not detail.get("live") and state in TERMINAL
+        verdict = {"native": native, "config": _config_key(cfg)}
+
+        # A finished job's log no longer changes, so once the same verdict has
+        # been read twice it is settled: report it without touching the log
+        # (or scontrol) again. Re-reading gained nothing and cost twice over --
+        # a transient read failure flipped the verdict back and forth for
+        # months (TAM-850), and every re-read re-recorded the final metrics.
+        settled = previous.get("settled")
+        if finished and settled and _same_verdict(settled, verdict):
+            for key in ("log", "state_override"):
+                if previous.get(key):
+                    detail[key] = previous[key]
+            detail["settled"] = settled
+            return Observation(settled["state"], native_state=native,
+                               detail=detail)
+
         # `scontrol` forgets a job as soon as it leaves the queue, so the log
         # path must be remembered from an earlier probe. Without this the abort
         # check and the final metrics are unavailable precisely when the job
         # ends -- which is when they matter most.
         log = (cfg.get("log")
                or self._stdout_path(watch["ref"])
-               or (watch.get("detail") or {}).get("log"))
-        metrics, step = ({}, None)
-        text = ""
-        if log and (cfg.get("parser") or cfg.get("state_patterns")):
-            text = _read_text(log, cfg.get("log_host"))
+               or previous.get("log"))
+        if log:
             detail["log"] = log
+        reads_log = bool(log and (cfg.get("parser") or patterns))
+
+        text = _read_text(log, cfg.get("log_host")) if reads_log else ""
+        metrics, step = ({}, None)
         if text and cfg.get("parser"):
             metrics, step = _extract(watch, text)
+
+        if text is None:
+            # Could not read the log. That says nothing about what is in it, so
+            # keep the override an earlier read established rather than fall
+            # back to the scheduler's word -- which is the very thing the
+            # pattern exists to correct.
+            detail["log_unreadable"] = True
+            if previous.get("verdict"):
+                detail["verdict"] = previous["verdict"]
+            carried = previous.get("state_override")
+            if patterns and carried and carried.get("scheduler_said") == native:
+                state = carried.get("state") or watch.get("state") or state
+                detail["state_override"] = {**carried, "carried": True}
+            return Observation(state, native_state=native, detail=detail)
 
         # The scheduler only knows whether the batch script exited 0. A wrapper
         # that traps a kill, cleans up and exits cleanly is reported COMPLETED
@@ -109,12 +164,24 @@ class SlurmProvider(Provider):
         # say what the log itself must not contain -- same key and meaning as
         # the command provider.
         if text:
-            for override, pattern in (cfg.get("state_patterns") or {}).items():
+            for override, pattern in patterns.items():
                 if re.search(pattern, text, re.MULTILINE):
                     detail["state_override"] = {
-                        "matched": pattern, "scheduler_said": native}
+                        "matched": pattern, "scheduler_said": native,
+                        "state": override}
                     state = override
                     break
+
+        if finished:
+            verdict["state"] = state
+            # Settle on the second identical read, not the first: sacct can
+            # report the end a moment before the last lines reach a network
+            # filesystem.
+            seen = previous.get("verdict")
+            if seen and _same_verdict(seen, verdict) and seen.get("state") == state:
+                detail["settled"] = verdict
+            else:
+                detail["verdict"] = verdict
         return Observation(state, native_state=native, detail=detail,
                            metrics=metrics, step=step)
 

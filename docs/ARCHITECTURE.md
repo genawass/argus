@@ -161,7 +161,7 @@ records metrics, and **comments on the issue when the state changes**. A
 provider that raises is caught and recorded as `unknown` rather than aborting
 the sweep.
 
-Two hard-won details:
+Three hard-won details:
 
 - Metrics are deduplicated on `(issue, name, step, source)` and identical
   consecutive values are skipped, or a 15-minute timer against an idle source
@@ -169,6 +169,13 @@ Two hard-won details:
 - A watch may carry `state_patterns` that override the scheduler's verdict from
   the log. Slurm reports `COMPLETED` whenever the wrapper script exits 0 —
   including when the training inside it was killed.
+- A finished Slurm job's verdict **settles**. Once `sacct` reports a terminal
+  state and two log reads agree, later scans report the settled verdict without
+  reading the log again; editing the watch's config unsettles it. A log that
+  cannot be read (`_read_text` returns `None`, not `""`) keeps the earlier
+  override rather than falling back to the scheduler's word. Before this,
+  every NFS hiccup flipped all aborted jobs to `succeeded` and back, with a
+  comment on each closed issue (TAM-850).
 
 ### Metrics and targets
 

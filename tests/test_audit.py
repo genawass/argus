@@ -9,6 +9,34 @@ from tam.errors import ValidationError
 from .base import TamTestCase
 
 
+class TestEventFeed(TamTestCase):
+    def test_before_pages_backwards_past_the_limit(self):
+        """A window with more events than `limit` used to lose its oldest --
+        and these all share one second, so a time cursor could not page."""
+        for n in range(5):
+            self.mk(f"issue {n}")
+        everything = [e.id for e in self.svc.recent_events("")]
+        pages, before = [], None
+        while True:
+            page = self.svc.recent_events("", limit=2, before=before)
+            if not page:
+                break
+            pages += [e.id for e in page]
+            before = page[-1].id
+        self.assertEqual(pages, everything)
+
+    def test_until_bounds_a_window(self):
+        self.mk("x")
+        at = self.svc.recent_events("")[0].at
+        self.assertEqual(self.svc.recent_events("", until=at), [])
+        self.assertTrue(self.svc.recent_events("", until="9999"))
+
+    def test_until_is_optional(self):
+        self.mk("x")
+        self.assertEqual(len(self.svc.recent_events("", until=None)),
+                         len(self.svc.recent_events("")))
+
+
 class TestUpdates(TamTestCase):
     def test_each_changed_field_records_an_event(self):
         issue = self.mk("original", priority="p2")
