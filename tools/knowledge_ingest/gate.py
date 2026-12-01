@@ -51,7 +51,7 @@ def sample(W, n):
 
 def cases(W):
     findings, order = load(W)
-    first_settle = {}
+    first_settle = {}              # first ingest step of any kind (settle or quiet)
     for r in order:
         first_settle.setdefault(r["key"], r["settled_at"])
     cfg = read_json(HERE / "cases.json")["cases"]

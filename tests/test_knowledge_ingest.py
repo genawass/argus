@@ -134,6 +134,58 @@ class SelectFindingsTest(unittest.TestCase):
                          {"TAM-20", "TAM-1", "TAM-21", "TAM-7"})
 
 
+import fetch  # noqa: E402
+
+
+def c(at, author="agent"):
+    return {"created_at": at, "author": author, "body": "x"}
+
+
+class QuietEventsTest(unittest.TestCase):
+    """TAM-857: a second trigger for knowledge in issues that never close."""
+
+    def issue(self, comments, moves=()):
+        hist = [{"kind": "created", "new": "backlog", "at": "2026-08-01T00:00:00Z"}]
+        hist += [{"kind": "transitioned", "new": s, "at": t} for t, s in moves]
+        return {"key": "TAM-139", "entities": ["yolo2e"], "comments": comments, "history": hist}
+
+    def test_fires_after_a_burst_goes_quiet(self):
+        i = self.issue([c("2026-08-30T06:00:00Z"), c("2026-08-30T14:45:00Z")])
+        self.assertEqual(fetch.quiet_events(i, 24), ["2026-08-31T14:45:00Z"])
+
+    def test_separate_bursts_fire_separately(self):
+        i = self.issue([c("2026-08-01T10:00:00Z"), c("2026-08-05T10:00:00Z")])
+        self.assertEqual(fetch.quiet_events(i, 24), ["2026-08-02T10:00:00Z", "2026-08-06T10:00:00Z"])
+
+    def test_scanner_comments_are_not_activity(self):
+        i = self.issue([c("2026-08-01T10:00:00Z"), c("2026-08-01T20:00:00Z", "scanner")])
+        self.assertEqual(fetch.quiet_events(i, 24), ["2026-08-02T10:00:00Z"])
+
+    def test_skipped_when_the_issue_settles_inside_the_window(self):
+        i = self.issue([c("2026-08-01T10:00:00Z")], moves=[("2026-08-01T12:00:00Z", "done")])
+        self.assertEqual(fetch.quiet_events(i, 24), [])
+
+    def test_skipped_when_settled_at_that_moment(self):
+        i = self.issue([c("2026-08-05T10:00:00Z")], moves=[("2026-08-01T12:00:00Z", "review")])
+        self.assertEqual(fetch.quiet_events(i, 24), [])
+
+    def test_zero_hours_is_settle_only(self):
+        i = self.issue([c("2026-08-01T10:00:00Z")], moves=[("2026-08-03T00:00:00Z", "done")])
+        self.assertEqual([r["kind"] for r in fetch.events_for(i, 0)], ["settle"])
+
+    def test_events_are_numbered_across_kinds(self):
+        i = self.issue([c("2026-08-01T10:00:00Z")], moves=[("2026-08-05T00:00:00Z", "done")])
+        rows = fetch.events_for(i, 24)
+        self.assertEqual([(r["kind"], r["n"], r["steps"]) for r in rows],
+                         [("quiet", 1, 2), ("settle", 2, 2)])
+
+    def test_quiet_step_prompt_says_the_issue_is_open(self):
+        i = dict(ISSUE, key="TAM-139")
+        row = {"settled_at": CUT, "kind": "quiet", "n": 1, "steps": 1}
+        self.assertIn("still OPEN", ingest.build_prompt(i, [], row))
+        self.assertNotIn("still OPEN", ingest.build_prompt(i, [], dict(row, kind="settle")))
+
+
 class CheckTest(unittest.TestCase):
     def run_check(self, r, findings=()):
         text = norm(ingest.digest(ISSUE, CUT))
