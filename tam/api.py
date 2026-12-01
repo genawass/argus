@@ -26,6 +26,7 @@ from . import config as config_mod
 from . import digest as digest_mod
 from .clock import expand_date, today
 from .core import Service, allowed_from
+from .core.findings import knowledge_mode
 from .core.query import filter_from_params
 from .errors import AuthError, NotFoundError, TamError, ValidationError
 from .models import (
@@ -105,7 +106,7 @@ def h_create_issue(svc, m, params, body):
 
 
 def h_get_issue(svc, m, params, body):
-    """One issue with subtasks, links and allowed next statuses."""
+    """One issue with subtasks, links, allowed next statuses and `knowledge` (`?knowledge=brief|full|none`)."""
     key = m.group("key")
     issue = svc.get_issue(key)
     data = issue.to_dict()
@@ -116,7 +117,15 @@ def h_get_issue(svc, m, params, body):
         data["comments"] = [c.to_dict() for c in svc.list_comments(key)]
     if params.get("history") == ["1"]:
         data["history"] = [e.to_dict() for e in svc.history(key)]
+    full = knowledge_mode((params.get("knowledge") or [None])[0])
+    if full is not None:
+        data["knowledge"] = svc.issue_knowledge(key, full=full)
     return 200, data, None
+
+
+def h_issue_knowledge(svc, m, params, body):
+    """Current findings for the entity labels on an issue or its parent (`?full=1` for all)."""
+    return 200, svc.issue_knowledge(m.group("key"), full=params.get("full") == ["1"]), None
 
 
 def h_patch_issue(svc, m, params, body):
@@ -511,6 +520,7 @@ ROUTES = [
     ("POST", r"^/api/findings/(?P<fid>F?\d+)/links$", h_link_findings, True),
     ("POST", r"^/api/findings/(?P<fid>F?\d+)/review$", h_review_finding, True),
     ("POST", rf"^/api/issues/{KEY}/findings$", h_add_findings, True),
+    ("GET", rf"^/api/issues/{KEY}/knowledge$", h_issue_knowledge, True),
 ]
 COMPILED = [(method, re.compile(pattern), fn, auth)
             for method, pattern, fn, auth in ROUTES]

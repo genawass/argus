@@ -431,6 +431,10 @@ class RemoteService:
                               "actor": actor or self.config.actor})
         return data
 
+    def issue_knowledge(self, key, full=False):
+        data, _ = self._call("GET", f"/api/issues/{key}/knowledge" + ("?full=1" if full else ""))
+        return data
+
     def import_findings(self, records, generated_by=None, actor=None):
         data, _ = self._call("POST", "/api/findings/import",
                              {"records": records, "generated_by": generated_by,
