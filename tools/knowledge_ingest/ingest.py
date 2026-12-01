@@ -188,9 +188,15 @@ def build_prompt(issue, findings, row, issues=None, limit=0):
     ents = issue["entities"]
     text = digest(issue, row["settled_at"])
     selected = select_findings(findings, issue, issues or {}, limit, text)
-    again = (f" This is settle {row['settle_n']} of {row['settles']}: findings already taken "
-             f"from this issue are in <findings>; add only what is new or changed."
-             if row.get("settle_n", 1) > 1 else "")
+    n = row.get("n", row.get("settle_n", 1))
+    again = (" This issue was ingested before: findings already taken from it are in "
+             "<findings>; add only what is new or changed." if n > 1 else "")
+    if row.get("kind") == "quiet":
+        # TAM-857: a quiet-period step on an issue that has not settled.
+        again += (" The issue is still OPEN: its comments went quiet, but the work is not "
+                  "closed. Record only what its comments have established -- measured "
+                  "results, disproved hypotheses, traps actually hit -- not plans, open "
+                  "questions or provisional guesses.")
     return (f"Entities this issue touches: {', '.join(ents)}.{again}\n\n"
             f"<findings>\n{shown_findings(selected)}\n</findings>\n\n"
             f"<issue>\n{text}\n</issue>\n")
@@ -274,7 +280,7 @@ def main():
 
     for row in order:
         key = row["key"]
-        step = f"{key}#{row.get('settle_n', 1)}"
+        step = f"{key}#{row.get('n', row.get('settle_n', 1))}"
         if step in processed and args.backend != "dry":
             continue
         if args.limit is not None and done_now >= args.limit:
