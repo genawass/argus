@@ -7,9 +7,10 @@
 Each step is one settle event (see fetch.py). The call sees the issue as it was at that
 moment -- comments, status moves and metric points up to the settle time -- plus the
 entity's findings accumulated so far, exactly as an incremental job in production would;
-nothing is re-read. Params carry no timestamp and are shown as they are now (a small leak);
-targets are shown as definitions only, since their met/not-met status is today's. Every proposed finding is checked
-mechanically before it can be shown to a later call:
+nothing is re-read. Params are shown only if they were last set at or before the step (see
+params_as_of); targets are shown as definitions only, since their met/not-met status is
+today's. Every proposed finding is checked mechanically before it can be shown to a later
+call:
 
   quote_ok        the quote appears verbatim (whitespace/case-insensitive) in the issue
   numbers         every number in the claim appears in the issue (as of the step) or its metrics/params
@@ -40,6 +41,32 @@ KINDS_ALL = KINDS + ("pitfall",)
 MAX_ISSUE_CHARS = 60000
 
 
+def params_as_of(issue, cutoff=None):
+    """Params whose value at `cutoff` is known: those last set at or before it.
+
+    The param table keeps only each name's latest value, but every set_params call writes
+    an audit event naming the params it set. A param whose last setting is at or before the
+    cutoff therefore still holds the value it had then. One set later had its value at the
+    cutoff overwritten, or did not exist yet; either way it is unknown and is left out. A
+    param with no setting event at all is left out too: its time cannot be established.
+
+    Showing current params at every step was the leak behind TAM-852's F112, a claim that
+    a fix "shipped" taken from params written after the step (TAM-855).
+    """
+    params = issue.get("params") or {}
+    if cutoff is None:
+        return dict(params)
+    last_set = {}
+    for e in issue.get("history") or []:
+        if e.get("field") != "params" or not e.get("at"):
+            continue
+        for name in (e.get("new") or "").split(","):
+            name = name.strip()
+            if name and e["at"] > last_set.get(name, ""):
+                last_set[name] = e["at"]
+    return {k: v for k, v in params.items() if k in last_set and last_set[k] <= cutoff}
+
+
 def digest(issue, cutoff=None):
     """The issue as the model sees it at `cutoff`. The quote check runs against this text."""
     upto = (lambda t: True) if cutoff is None else (lambda t: (t or "") <= cutoff)
@@ -53,8 +80,9 @@ def digest(issue, cutoff=None):
         parts += ["", "STATUS HISTORY:"]
         parts += [f"- {e['at']} {e.get('actor')}: {e.get('old')} -> {e.get('new')}"
                   + (f" ({e['note']})" if e.get("note") else "") for e in moves]
-    if issue.get("params"):
-        parts += ["", "PARAMS: " + json.dumps(issue["params"], ensure_ascii=False)]
+    params = params_as_of(issue, cutoff)
+    if params:
+        parts += ["", "PARAMS: " + json.dumps(params, ensure_ascii=False)]
     latest = {}
     for m in sorted(issue.get("metrics_all") or [], key=lambda m: (m.get("at") or "", m.get("step") or -1)):
         if upto(m.get("at")):
@@ -77,7 +105,8 @@ def digest(issue, cutoff=None):
 
 def numeric_context(issue, cutoff=None):
     pts = [m for m in issue.get("metrics_all") or [] if cutoff is None or (m.get("at") or "") <= cutoff]
-    return numbers_in(json.dumps(issue.get("params") or {}) + json.dumps(pts))
+    # Same cutoff as the digest: a later param value must not "verify" a number either.
+    return numbers_in(json.dumps(params_as_of(issue, cutoff)) + json.dumps(pts))
 
 
 def shown_findings(findings, entities):

@@ -24,8 +24,9 @@ python3 gate.py   $W summary                                 # all four gate num
 - **One step per settle event**, not per issue. A reopened issue is ingested again each time
   it settles, because production would do the same.
 - **Each step sees the issue as it was at that moment**: comments, status moves and metric
-  points up to the settle time. Params carry no timestamp, so they are shown as they are now,
-  which is a small leak. Targets are shown as definitions only.
+  points up to the settle time. A param is shown only if it was last set at or before the
+  settle. Its value is then exactly what it was, reconstructed from the `set_params` audit
+  events (TAM-855). Targets are shown as definitions only.
 - **Each call sees the entity's findings accumulated so far**, so `supersedes` is detected
   the way it would be in production. Nothing is re-read.
 
@@ -61,5 +62,5 @@ rendered.
 
 v0 passed its gate (TAM-852): 90% strict precision with 0 wrong findings, 6/7 rediscovery
 recall, and $7.01 for 83 steps on Sonnet 5.5. The production work is tracked under
-TAM-854. The params leak (TAM-855), the unbounded prompt (TAM-856), the missing open-issue
-trigger (TAM-857) and weak supersession (TAM-858) are known v0 limits.
+TAM-854. The params leak is fixed (TAM-855). The unbounded prompt (TAM-856), the missing
+open-issue trigger (TAM-857) and weak supersession (TAM-858) are known v0 limits.
