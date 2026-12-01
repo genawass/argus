@@ -9,6 +9,7 @@ import json
 from datetime import date
 
 from .clock import parse_date, shift, today, utcnow
+from . import lint as lint_mod
 from . import providers
 from .core import IssueFilter
 from .core import queue
@@ -103,6 +104,7 @@ def build(svc, run_date=None):
     closed_recently = _closed_since(svc, since or (run_date + "T00:00:00Z"))
     moves_back = _unexplained_moves(svc, since or (shift(run_date, -7) + "T00:00:00Z"))
     steering = _steering(svc)
+    knowledge = lint_mod.run(svc, as_of=payload_as_of(run_date))
 
     counts = svc.stats()
 
@@ -138,6 +140,7 @@ def build(svc, run_date=None):
         "targets_unmet": targets,
         "moves_back_unexplained": moves_back,
         "steering": steering,
+        "knowledge_lint": knowledge,
         "watches": watches,
         "watches_needing_attention": attention,
         "deltas": _deltas(counts, previous),
@@ -145,6 +148,12 @@ def build(svc, run_date=None):
     }
     payload["summary"] = _summary(payload)
     return payload
+
+
+def payload_as_of(run_date):
+    """Lint as of now for today's digest, end of day for a past one."""
+    now = utcnow()
+    return now if now[:10] <= run_date else run_date + "T23:59:59Z"
 
 
 def _closed_since(svc, since):
@@ -218,6 +227,11 @@ def _summary(payload):
         bits.append(f"{len(payload['watches_needing_attention'])} job(s) stopped")
     if payload.get("moves_back_unexplained"):
         bits.append(f"{len(payload['moves_back_unexplained'])} move(s) back without a reason")
+    nf, nprov = lint_mod.counts(payload.get("knowledge_lint"))
+    if nprov:
+        bits.append(f"{nprov} dataset provenance flag(s)")
+    if nf:
+        bits.append(f"{nf} finding(s) to recheck")
     return ", ".join(bits) or "nothing needs attention"
 
 
@@ -392,6 +406,8 @@ def render_markdown(payload):
         for s in steering:
             out.append(f"  {s['key']:<10} {s['prompts']:>3} prompts  {s['status']:<11} {s['title']}")
         out.append("")
+
+    out += lint_mod.render(payload.get("knowledge_lint"))
 
     wip = payload["wip"]
     if wip["over"]:

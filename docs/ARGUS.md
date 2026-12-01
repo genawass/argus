@@ -177,6 +177,18 @@ tamapi POST /api/issues/TAM-23/params \
        \"source\":\"$TAM_ACTOR\"}"
 ```
 
+Record the data a run reads as `dataset` (its path) and `dataset_sha256` (its
+label fingerprint). The nightly digest flags any run that reads a deprecated or
+missing directory, a copy other than the entity's registered canonical one, or
+labels whose fingerprint differs. This is how a silently reverted dataset gets
+caught (TAM-846). The fingerprint needs only coreutils, and matches
+`tools/dataset_fingerprint.py` in the argus repo:
+
+```sh
+(cd <dataset dir>/labels && find . -type f -print0 | LC_ALL=C sort -z \
+   | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+```
+
 ### 6. Comment for judgement, not for data
 
 Use comments for what a number cannot carry: why an approach was abandoned,
