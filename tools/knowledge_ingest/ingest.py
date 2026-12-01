@@ -26,7 +26,9 @@ and for --backend dry, prompts/<KEY>.txt.
 
 import argparse
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -109,24 +111,89 @@ def numeric_context(issue, cutoff=None):
     return numbers_in(json.dumps(params_as_of(issue, cutoff)) + json.dumps(pts))
 
 
-def shown_findings(findings, entities):
-    """Current, accepted findings for these entities, compact, for the prompt."""
-    lines = []
-    for f in findings:
-        if f["status"] != "current" or not set(f["entities"]) & set(entities):
+STOP = set("""this that with from were have been they them their there which when what will would
+could should also into only than then over under after before about while where these those such
+each more most some other same does done using used issue issues finding findings result results
+because between against without within still being both very much many make made""".split())
+TOKEN_RE = re.compile(r"[a-z0-9_][a-z0-9_.\-/]{2,}")
+
+
+def tokens(text):
+    """Distinctive tokens: job ids, config keys, numbers, rare words. Not plain short words."""
+    out = set()
+    for t in TOKEN_RE.findall((text or "").lower()):
+        t = t.strip(".-/")
+        if len(t) < 4 or t in STOP:
             continue
-        lines.append(f"{f['id']} [{f['kind']}] ({', '.join(f['entities'])}; {f['source']}): {f['claim']}")
+        if t.isalpha() and len(t) < 6:
+            continue
+        out.add(t)
+    return out
+
+
+def related_keys(issue, issues):
+    """The issue, its parent, its siblings under that parent, its subtasks and its links."""
+    keys = {issue["key"]}
+    parent = issue.get("parent")
+    if parent:
+        keys.add(parent)
+        keys |= {k for k, i in issues.items() if i.get("parent") == parent}
+    keys |= {s["key"] if isinstance(s, dict) else s for s in issue.get("subtasks") or []}
+    keys |= {l.get("to") for l in issue.get("links") or [] if l.get("to")}
+    return keys
+
+
+def select_findings(findings, issue, issues, limit, text):
+    """The current findings this step should see, at most `limit` (0 = all, as in v0).
+
+    v0 showed every current finding for the issue's entities, so the prompt grew with the
+    knowledge base: up to 215 findings and ~94k characters on late steps (TAM-856). The
+    selection keeps what supersession needs most -- findings from related issues, where a
+    later issue usually overturns an earlier one -- and fills the rest by distinctive-token
+    overlap with the issue text, weighted by rarity across the pool.
+    """
+    ents = set(issue["entities"])
+    pool = [f for f in findings if f["status"] == "current" and set(f["entities"]) & ents]
+    if limit <= 0 or len(pool) <= limit:
+        return pool
+    rel = related_keys(issue, issues)
+    structural = sorted((f for f in pool if f["source"] in rel),
+                        key=lambda f: f["settled_at"], reverse=True)[:limit]
+    chosen = {f["id"] for f in structural}
+    want = tokens(text)
+    df = {}
+    toks = {f["id"]: tokens(f["claim"]) for f in pool}
+    for ts in toks.values():
+        for t in ts:
+            df[t] = df.get(t, 0) + 1
+    n = len(pool)
+    scored = sorted(((sum(math.log(n / df[t]) for t in toks[f["id"]] & want), f["settled_at"], f["id"])
+                     for f in pool if f["id"] not in chosen), reverse=True)
+    for score, _, fid in scored:
+        if len(chosen) >= limit or score <= 0:
+            break
+        chosen.add(fid)
+    # Stable order (by id, i.e. by time) so the same findings render the same way each step.
+    return [f for f in pool if f["id"] in chosen]
+
+
+def shown_findings(selected):
+    """Selected findings, compact, for the prompt."""
+    lines = [f"{f['id']} [{f['kind']}] ({', '.join(f['entities'])}; {f['source']}): {f['claim']}"
+             for f in selected]
     return "\n".join(lines) or "(none yet)"
 
 
-def build_prompt(issue, findings, row):
+def build_prompt(issue, findings, row, issues=None, limit=0):
     ents = issue["entities"]
+    text = digest(issue, row["settled_at"])
+    selected = select_findings(findings, issue, issues or {}, limit, text)
     again = (f" This is settle {row['settle_n']} of {row['settles']}: findings already taken "
              f"from this issue are in <findings>; add only what is new or changed."
              if row.get("settle_n", 1) > 1 else "")
     return (f"Entities this issue touches: {', '.join(ents)}.{again}\n\n"
-            f"<findings>\n{shown_findings(findings, ents)}\n</findings>\n\n"
-            f"<issue>\n{digest(issue, row['settled_at'])}\n</issue>\n")
+            f"<findings>\n{shown_findings(selected)}\n</findings>\n\n"
+            f"<issue>\n{text}\n</issue>\n")
 
 
 def call_claude_cli(prompt, system, schema, args):
@@ -184,6 +251,8 @@ def main():
     ap.add_argument("--model", default=None)
     ap.add_argument("--until", default=None, help="only issues settled before this ISO time")
     ap.add_argument("--limit", type=int, default=None, help="process at most N more issues")
+    ap.add_argument("--context-limit", type=int, default=40,
+                    help="most prior findings shown per step; 0 shows all (v0 behaviour)")
     ap.add_argument("--max-budget-usd", type=float, default=None, help="per call")
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--claude-bin", default=os.environ.get("TAM_KI_CLAUDE_BIN")
@@ -199,6 +268,7 @@ def main():
     system = (HERE / "prompts" / "ingest.md").read_text()
     schema = (HERE / "prompts" / "schema.json").read_text()
     findings = read_json(W / "findings.json", [])
+    issues = {p.stem: read_json(p) for p in (W / "issues").glob("*.json")}
     processed = set(read_json(W / "processed.json", []))
     done_now = 0
 
@@ -210,7 +280,9 @@ def main():
         if args.limit is not None and done_now >= args.limit:
             break
         issue = read_json(W / "issues" / f"{key}.json")
-        prompt = build_prompt(issue, findings, row)
+        prompt = build_prompt(issue, findings, row, issues, args.context_limit)
+        shown = len(select_findings(findings, issue, issues, args.context_limit,
+                                    digest(issue, row["settled_at"])))
         if args.backend == "dry":
             (W / "prompts").mkdir(parents=True, exist_ok=True)
             (W / "prompts" / f"{step.replace('#', '_')}.txt").write_text(system + "\n\n" + prompt)
@@ -247,6 +319,7 @@ def main():
         with open(W / "calls.jsonl", "a") as fh:
             fh.write(json.dumps({"step": step, "key": key, "settled_at": row["settled_at"],
                                  "prompt_chars": len(system) + len(prompt),
+                                 "shown": shown, "context_limit": args.context_limit,
                                  "proposed": len(data.get("findings") or []),
                                  "accepted": added, **meta}) + "\n")
         u = meta.get("usage") or {}
