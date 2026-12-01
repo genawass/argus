@@ -228,6 +228,16 @@ or from `/jobs`, then follow ARGUS §4. Include `state_patterns` — Slurm repor
 `COMPLETED` whenever the wrapper script exits 0, *including when the training
 inside it was killed*, so without the pattern an aborted run reads as success.
 
+**The job state is wrong in the other direction too.** Two more cases:
+- **After a power loss, Slurm can keep showing a dead job as `RUNNING`.** Job
+  39025 died mid-epoch on worker-node01 and still read `RUNNING` hours later
+  (TAM-270). If the log has stopped growing, the job is gone. Cancel it, check
+  that `last.pt` loads, and resubmit with `--resume`.
+- **A `TIMEOUT` stops the Slurm wrapper, not the Docker container.** Containers
+  from jobs 38758/38759 kept their GPUs after the wrapper timed out (TAM-204).
+  Before pinning to a node whose last job timed out, check `nvidia-smi` there
+  and stop any escaped container with `docker ps` and `docker stop`.
+
 **Never pin to a down node.** A dozen `nvidia-smi` jobs sat PENDING against
 `master-node01` and `worker-node02` for days, cluttering the queue for everyone.
 Check the form's node dropdown for `(down*)` before setting `worker_node`.
