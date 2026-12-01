@@ -501,6 +501,65 @@ class TestParity(CliMixin, HttpMixin, McpMixin, TamTestCase):
         self.assertEqual([c["body"] for c in shown["comments"]],
                          ["from http", "from mcp"])
 
+    # -- findings (TAM-859) ------------------------------------------------------
+    FINDING = {"kind": "result", "claim": "mAP50 0.857", "quote": "Best mAP50 0.857",
+               "entities": ["navy"]}
+
+    def shape(self, f):
+        return {k: f[k] for k in ("kind", "claim", "quote", "entities", "status")}
+
+    def test_findings_are_identical_across_adapters(self):
+        key = self.run_json("issue", "create", "-t", "measured")["data"]["key"]
+        F = self.FINDING
+        via_cli = self.run_json("finding", "add", key, "--kind", F["kind"], "--claim", F["claim"],
+                                "--quote", F["quote"], "--entity", "navy")["data"][0]
+        _, body = self.http("POST", f"/api/issues/{key}/findings", {"findings": [F]})
+        via_http = body["data"][0]
+        _, mcp = self.call(self.server, "tam_add_findings", {"key": key, "findings": [F]})
+        via_mcp = mcp["findings"][0]
+        self.assertEqual(self.shape(via_cli), self.shape(via_http))
+        self.assertEqual(self.shape(via_http), self.shape(via_mcp))
+
+        listed_cli = [f["id"] for f in self.run_json("finding", "list", "--entity", "navy")["data"]]
+        _, body = self.http("GET", "/api/findings?entity=navy")
+        _, mcp = self.call(self.server, "tam_list_findings", {"entity": "navy"})
+        self.assertEqual(listed_cli, [f["id"] for f in body["data"]])
+        self.assertEqual(listed_cli, [f["id"] for f in mcp["findings"]])
+        self.assertEqual(len(listed_cli), 3)
+
+    def test_finding_rules_refuse_identically(self):
+        key = self.run_json("issue", "create", "-t", "measured")["data"]["key"]
+        no_quote = dict(self.FINDING, quote="")
+        cli = self.run_json("finding", "add", key, "--kind", "result", "--claim", "c",
+                            "--quote", "", "--entity", "navy", expect=4)["error"]["code"]
+        http_status, body = self.http("POST", f"/api/issues/{key}/findings", {"findings": [no_quote]})
+        mcp_error, mcp = self.call(self.server, "tam_add_findings", {"key": key, "findings": [no_quote]})
+        self.assertEqual(cli, "validation")
+        self.assertEqual((http_status, body["error"]["code"]), (400, "validation"))
+        self.assertTrue(mcp_error)
+        self.assertEqual(mcp["error"]["code"], "validation")
+
+        # A cross-entity supersession is refused the same way everywhere.
+        a = self.svc.add_findings(key, [self.FINDING])[0]["id"]
+        b = self.svc.add_findings(key, [dict(self.FINDING, entities=["yolo2e"])])[0]["id"]
+        cli = self.run_json("finding", "link", str(b), "supersedes", str(a), expect=4)["error"]["code"]
+        http_status, body = self.http("POST", f"/api/findings/{b}/links",
+                                      {"to": a, "relation": "supersedes"})
+        mcp_error, mcp = self.call(self.server, "tam_link_findings",
+                                   {"from_id": str(b), "to_id": str(a), "relation": "supersedes"})
+        self.assertEqual((cli, body["error"]["code"], mcp["error"]["code"]),
+                         ("validation", "validation", "validation"))
+        self.assertEqual(self.svc.get_finding(a)["status"], "current")
+
+    def test_review_from_one_adapter_is_visible_to_the_others(self):
+        key = self.run_json("issue", "create", "-t", "measured")["data"]["key"]
+        fid = self.svc.add_findings(key, [self.FINDING])[0]["id"]
+        self.call(self.server, "tam_review_finding", {"id": str(fid), "verdict": "verified",
+                                                     "note": "checked"})
+        shown = self.run_json("finding", "show", f"F{fid}")["data"]
+        _, body = self.http("GET", f"/api/findings/F{fid}")
+        self.assertEqual((shown["review_note"], body["data"]["review_note"]), ("checked", "checked"))
+
 
 class TestDocsEndpoint(HttpMixin, TamTestCase):
     """`docs/*.md` is served to nodes instead of being copied to shared storage.

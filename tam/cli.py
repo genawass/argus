@@ -13,6 +13,7 @@ import os
 import secrets
 import socket
 import sys
+from pathlib import Path
 
 from . import config as config_mod
 from . import db as db_mod
@@ -696,6 +697,71 @@ def cmd_param_rm(svc, args):
                f"removed param {args.name} from {args.key}")
 
 
+def _finding_rows(rows):
+    def flags(r):
+        out = r["status"] if r["status"] != "current" else ""
+        if r["disputed_with"]:
+            out += (" " if out else "") + "disputed"
+        if r["verified_by"]:
+            out += (" " if out else "") + "verified"
+        return out
+    return table(["ID", "ISSUE", "KIND", "ENTITIES", "FLAGS", "CLAIM"],
+                 [[f"F{r['id']}", r["issue"], r["kind"], ",".join(r["entities"]), flags(r),
+                   (r["claim"] or "")[:90]] for r in rows])
+
+
+def cmd_finding_list(svc, args):
+    rows = svc.list_findings(entity=args.entity, issue=args.issue, status=args.status,
+                             limit=args.limit)
+    return Out(rows, _finding_rows(rows), {"count": len(rows)})
+
+
+def cmd_finding_show(svc, args):
+    r = svc.get_finding(args.id)
+    lines = [f"F{r['id']}  [{r['kind']}]  {r['status']}  {', '.join(r['entities'])}  (from {r['issue']})",
+             "", r["claim"], "", f"Quote: {r['quote']}"]
+    if r["supersedes"]:
+        lines.append("Supersedes: " + ", ".join(f"F{i}" for i in r["supersedes"]))
+    if r["superseded_by"]:
+        lines.append(f"Superseded by: F{r['superseded_by']}")
+    if r["disputed_with"]:
+        lines.append("Disputed with: " + ", ".join(f"F{i}" for i in r["disputed_with"]))
+    if r["verified_by"]:
+        lines.append(f"Reviewed by {r['verified_by']} at {r['verified_at']}"
+                     + (f": {r['review_note']}" if r["review_note"] else ""))
+    return Out(r, "\n".join(lines))
+
+
+def cmd_finding_add(svc, args):
+    rows = svc.add_findings(args.key, [{"kind": args.kind, "claim": args.claim,
+                                        "quote": args.quote, "entities": args.entity,
+                                        "supersedes": args.supersedes or []}],
+                            generated_by=args.generated_by)
+    return Out(rows, _finding_rows(rows))
+
+
+def cmd_finding_link(svc, args):
+    rows = svc.link_findings(args.from_id, args.to_id, args.relation, reason=args.reason)
+    return Out(rows, f"F{rows[0]['id']} {args.relation} F{rows[1]['id']}")
+
+
+def cmd_finding_review(svc, args):
+    r = svc.review_finding(args.id, args.verdict, note=args.note)
+    return Out(r, f"F{r['id']}: {args.verdict}")
+
+
+def cmd_finding_import(svc, args):
+    try:
+        records = json.loads(Path(args.file).read_text())
+    except (OSError, ValueError) as err:
+        raise ValidationError(f"cannot read {args.file}: {err}", field="file")
+    res = svc.import_findings(records, generated_by=args.generated_by)
+    text = f"imported {res['imported']} findings"
+    text += (f"; {len(res['mismatches'])} status mismatches" if res["mismatches"]
+             else "; every status preserved")
+    return Out(res, text)
+
+
 def cmd_heartbeat(svc, args):
     metrics = {}
     for pair in args.metric or []:
@@ -985,6 +1051,36 @@ def build_parser():
     p = leaf(param, "rm", cmd_param_rm)
     p.add_argument("key")
     p.add_argument("name")
+
+    finding = sub.add_parser("finding", help="what the board has learned, per entity").add_subparsers(
+        dest="subcmd", required=True)
+    p = leaf(finding, "list", cmd_finding_list)
+    p.add_argument("--entity")
+    p.add_argument("--issue")
+    p.add_argument("--status", help="current, superseded, rejected; comma-separated")
+    p.add_argument("--limit", type=int)
+    leaf(finding, "show", cmd_finding_show).add_argument("id")
+    p = leaf(finding, "add", cmd_finding_add)
+    p.add_argument("key")
+    p.add_argument("--kind", required=True, choices=["result", "ruled_out", "supersedes", "pitfall"])
+    p.add_argument("--claim", required=True)
+    p.add_argument("--quote", required=True, help="verbatim from the issue")
+    p.add_argument("--entity", required=True, nargs="+")
+    p.add_argument("--supersedes", nargs="*")
+    p.add_argument("--generated-by", dest="generated_by")
+    p = leaf(finding, "link", cmd_finding_link)
+    p.add_argument("from_id")
+    p.add_argument("relation", choices=["supersedes", "disputed"])
+    p.add_argument("to_id")
+    p.add_argument("--reason")
+    p = leaf(finding, "review", cmd_finding_review)
+    p.add_argument("id")
+    p.add_argument("verdict", choices=["verified", "rejected"])
+    p.add_argument("--note")
+    p = leaf(finding, "import", cmd_finding_import,
+             help="load an ingest run's findings.json, preserving statuses")
+    p.add_argument("file")
+    p.add_argument("--generated-by", dest="generated_by")
 
     p = leaf(sub, "heartbeat", cmd_heartbeat,
              help="report liveness from a job TAM cannot observe directly")

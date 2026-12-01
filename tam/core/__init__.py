@@ -11,7 +11,7 @@ import socket
 from .. import config as config_mod
 from .. import db as db_mod
 from ..errors import ConflictError
-from . import comments, events, issues, links, observe, projects, query, queue
+from . import comments, events, findings, issues, links, observe, projects, query, queue
 from .query import IssueFilter
 from .workflow import TRANSITIONS, allowed_from
 
@@ -214,6 +214,25 @@ class Service:
 
     def remove_param(self, key, name):
         return observe.remove_param(self, key, name)
+
+    # -- findings (TAM-859) ---------------------------------------------------
+    def add_findings(self, key, findings_, observed_at=None, generated_by=None, actor=None):
+        return findings.add_findings(self, key, findings_, observed_at, generated_by, actor)
+
+    def list_findings(self, entity=None, issue=None, status=None, limit=None):
+        return findings.list_findings(self, entity, issue, status, limit)
+
+    def get_finding(self, finding_id):
+        return findings.get_finding(self, finding_id)
+
+    def link_findings(self, from_id, to_id, relation, reason=None, actor=None):
+        return findings.link_findings(self, from_id, to_id, relation, reason, actor)
+
+    def review_finding(self, finding_id, verdict, note=None, actor=None):
+        return findings.review_finding(self, finding_id, verdict, note, actor)
+
+    def import_findings(self, records, generated_by=None, actor=None):
+        return findings.import_findings(self, records, generated_by, actor)
 
     def heartbeat(self, key, ref="run", **kw):
         return observe.heartbeat(self, key, ref, **kw)

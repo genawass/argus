@@ -68,6 +68,22 @@ class TestRemoteParity(RemoteTestCase):
         self.assertEqual(self.svc.list_watches(issue.key)[0]["provider"],
                          "heartbeat")
 
+    def test_findings_work_remotely(self):
+        """TAM-859: the ingest job writes findings over the API."""
+        issue = self.svc.create_issue(title="measured")
+        F = {"kind": "result", "claim": "c", "quote": "q", "entities": ["navy"]}
+        a = self.remote.add_findings(issue.key, [F], generated_by="ingest")[0]
+        b = self.remote.add_findings(issue.key, [dict(F, claim="newer")])[0]
+        self.remote.link_findings(b["id"], a["id"], "supersedes", reason="re-measured")
+        self.assertEqual(self.svc.get_finding(a["id"])["status"], "superseded")
+        self.assertEqual([f["id"] for f in self.remote.list_findings(entity="navy", status="current")],
+                         [b["id"]])
+        self.remote.review_finding(b["id"], "rejected", note="misread")
+        self.assertEqual(self.remote.get_finding(a["id"])["status"], "current")
+        res = self.remote.import_findings([{"id": "F1", "source": issue.key, "entities": ["navy"],
+                                            "kind": "pitfall", "claim": "x", "quote": "y"}])
+        self.assertEqual((res["imported"], res["mismatches"]), (1, []))
+
     def test_workflow_config_is_fetched_from_the_server(self):
         self.assertEqual(self.remote.config.timezone, self.config.timezone)
         self.assertEqual(self.remote.config.wip_limit, self.config.wip_limit)

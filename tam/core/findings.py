@@ -1,0 +1,285 @@
+"""Findings: claims about entities, distilled from issues (TAM-859).
+
+A finding is one thing the next engineer working on an entity -- a model, a
+dataset, a tool -- should know before starting: a measured result, something
+ruled out, a correction, or an operational pitfall. Each carries a verbatim
+quote from the issue it came from. The off-core ingest job (tools/knowledge_ingest)
+proposes them over the API; a person can verify or reject them.
+
+Rules held here, identically for every adapter:
+  - a quote is required, the kind must be known, and there must be an entity;
+  - `supersedes` links two different, current findings that share an entity, and
+    makes the target superseded; `disputed` links two non-rejected findings that
+    share an entity and leaves both current;
+  - rejecting a finding restores anything it alone had superseded, so a human
+    rejection cannot leave valid findings hidden;
+  - every mutation writes an audit event on the source issue.
+"""
+
+import json
+
+from ..clock import utcnow
+from ..db import tx
+from ..errors import NotFoundError, ValidationError
+from ..models import validate_label
+from . import events
+from .issues import _row
+
+KINDS = ("result", "ruled_out", "supersedes", "pitfall")
+STATUSES = ("current", "superseded", "rejected")
+RELATIONS = ("supersedes", "disputed")
+VERDICTS = ("verified", "rejected")
+
+
+# ------------------------------------------------------------------ reading
+
+
+def _entities(conn, ids):
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    out = {}
+    for r in conn.execute(f"SELECT finding_id, entity FROM finding_entity WHERE finding_id IN ({marks})"
+                          " ORDER BY entity", tuple(ids)):
+        out.setdefault(r["finding_id"], []).append(r["entity"])
+    return out
+
+
+def _links(conn, ids):
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    out = {i: {"supersedes": [], "superseded_by_links": [], "disputed_with": []} for i in ids}
+    for r in conn.execute(f"SELECT from_id, to_id, relation FROM finding_link WHERE from_id IN ({marks})"
+                          f" OR to_id IN ({marks}) ORDER BY id", tuple(ids) * 2):
+        if r["relation"] == "supersedes":
+            if r["from_id"] in out:
+                out[r["from_id"]]["supersedes"].append(r["to_id"])
+        else:
+            for a, b in ((r["from_id"], r["to_id"]), (r["to_id"], r["from_id"])):
+                if a in out and b not in out[a]["disputed_with"]:
+                    out[a]["disputed_with"].append(b)
+    return out
+
+
+def _hydrate(conn, rows):
+    ids = [r["id"] for r in rows]
+    ents, links = _entities(conn, ids), _links(conn, ids)
+    return [{
+        "id": r["id"], "issue": r["issue_key"], "kind": r["kind"], "claim": r["claim"],
+        "quote": r["quote"], "status": r["status"], "superseded_by": r["superseded_by"],
+        "entities": ents.get(r["id"], []),
+        "supersedes": links[r["id"]]["supersedes"],
+        "disputed_with": links[r["id"]]["disputed_with"],
+        "numbers_unverified": json.loads(r["numbers_unverified"]) if r["numbers_unverified"] else [],
+        "observed_at": r["observed_at"], "generated_by": r["generated_by"],
+        "verified_by": r["verified_by"], "verified_at": r["verified_at"],
+        "review_note": r["review_note"], "created_at": r["created_at"],
+    } for r in rows]
+
+
+def _get_row(conn, fid):
+    try:
+        fid = int(str(fid).lstrip("Ff"))
+    except ValueError:
+        raise ValidationError(f"finding id must be a number (got {fid!r})", field="id")
+    row = conn.execute("SELECT * FROM finding WHERE id=?", (fid,)).fetchone()
+    if not row:
+        raise NotFoundError(f"no finding {fid}", id=fid)
+    return row
+
+
+def get_finding(ctx, fid):
+    return _hydrate(ctx.conn, [_get_row(ctx.conn, fid)])[0]
+
+
+def list_findings(ctx, entity=None, issue=None, status=None, limit=None):
+    sql, args = "SELECT f.* FROM finding f", []
+    where = []
+    if entity:
+        sql += " JOIN finding_entity fe ON fe.finding_id = f.id"
+        where.append("fe.entity = ?")
+        args.append(validate_label(entity))
+    if issue:
+        where.append("f.issue_key = ?")
+        args.append(issue.strip().upper())
+    if status:
+        statuses = [s.strip() for s in (status if isinstance(status, (list, tuple)) else status.split(","))]
+        for s in statuses:
+            if s not in STATUSES:
+                raise ValidationError(f"status must be one of {', '.join(STATUSES)}", field="status")
+        where.append(f"f.status IN ({','.join('?' * len(statuses))})")
+        args += statuses
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY f.id"
+    if limit:
+        sql += " LIMIT ?"
+        args.append(int(limit))
+    return _hydrate(ctx.conn, ctx.conn.execute(sql, args).fetchall())
+
+
+# ------------------------------------------------------------------ writing
+
+
+def _clean(raw):
+    """Validate one proposed finding; return (kind, claim, quote, entities, status)."""
+    if not isinstance(raw, dict):
+        raise ValidationError("each finding must be an object", field="findings")
+    kind = raw.get("kind")
+    if kind not in KINDS:
+        raise ValidationError(f"kind must be one of {', '.join(KINDS)}", field="kind")
+    claim = (raw.get("claim") or "").strip()
+    if not claim:
+        raise ValidationError("a finding needs a claim", field="claim")
+    quote = (raw.get("quote") or "").strip()
+    if not quote:
+        raise ValidationError("a finding needs a verbatim quote from its issue", field="quote")
+    entities = raw.get("entities") or ([raw["entity"]] if raw.get("entity") else [])
+    if not entities:
+        raise ValidationError("a finding needs at least one entity label", field="entities")
+    entities = sorted({validate_label(e) for e in entities})
+    status = raw.get("status") or "current"
+    if status not in ("current", "rejected"):
+        raise ValidationError("a new finding is current or rejected; supersession comes "
+                              "from links", field="status")
+    return kind, claim, quote, entities, status
+
+
+def _insert(ctx, issue, raw, observed_at, generated_by, actor, now):
+    kind, claim, quote, entities, status = _clean(raw)
+    unverified = raw.get("numbers_unverified")
+    if unverified is None:
+        unverified = (raw.get("checks") or {}).get("numbers_unverified")
+    cur = ctx.conn.execute(
+        "INSERT INTO finding(issue_id, issue_key, kind, claim, quote, status, numbers_unverified,"
+        " observed_at, generated_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (issue["id"], issue["key"], kind, claim, quote, status,
+         json.dumps(unverified) if unverified else None,
+         raw.get("observed_at") or raw.get("settled_at") or observed_at or now,
+         raw.get("generated_by") or generated_by, now))
+    fid = cur.lastrowid
+    ctx.conn.executemany("INSERT INTO finding_entity(finding_id, entity) VALUES (?,?)",
+                         [(fid, e) for e in entities])
+    events.record(conn=ctx.conn, issue_id=issue["id"], issue_key=issue["key"], actor=actor,
+                  kind="updated", field="finding", new=f"F{fid} {kind} [{','.join(entities)}]"
+                  + ("" if status == "current" else f" ({status})"), at=now)
+    return fid
+
+
+def _link(ctx, from_id, to_id, relation, reason, actor, now):
+    if relation not in RELATIONS:
+        raise ValidationError(f"relation must be one of {', '.join(RELATIONS)}", field="relation")
+    a, b = _get_row(ctx.conn, from_id), _get_row(ctx.conn, to_id)
+    if a["id"] == b["id"]:
+        raise ValidationError("a finding cannot be linked to itself", field="to")
+    if "rejected" in (a["status"], b["status"]):
+        raise ValidationError("rejected findings cannot be linked", field="to")
+    shared = set(_entities(ctx.conn, [a["id"]]).get(a["id"], [])) & \
+        set(_entities(ctx.conn, [b["id"]]).get(b["id"], []))
+    if not shared:
+        raise ValidationError("linked findings must share an entity", field="to")
+    if relation == "supersedes":
+        if a["status"] != "current" or b["status"] != "current":
+            raise ValidationError("supersedes links two current findings", field="to")
+    exists = ctx.conn.execute("SELECT 1 FROM finding_link WHERE from_id=? AND to_id=? AND relation=?",
+                              (a["id"], b["id"], relation)).fetchone()
+    if exists:
+        return False                                      # idempotent: ingest retries
+    ctx.conn.execute("INSERT INTO finding_link(from_id, to_id, relation, reason, created_at)"
+                     " VALUES (?,?,?,?,?)", (a["id"], b["id"], relation, reason, now))
+    if relation == "supersedes":
+        ctx.conn.execute("UPDATE finding SET status='superseded', superseded_by=? WHERE id=?",
+                         (a["id"], b["id"]))
+    events.record(conn=ctx.conn, issue_id=a["issue_id"], issue_key=a["issue_key"], actor=actor,
+                  kind="updated", field="finding_link", new=f"F{a['id']} {relation} F{b['id']}",
+                  note=reason, at=now)
+    return True
+
+
+def add_findings(ctx, key, findings, observed_at=None, generated_by=None, actor=None):
+    """Record findings read from one issue. Each may name `supersedes` ids."""
+    if not isinstance(findings, list) or not findings:
+        raise ValidationError("findings must be a non-empty list", field="findings")
+    actor, now = ctx.actor(actor), utcnow()
+    with tx(ctx.conn):
+        issue = _row(ctx, key)
+        ids = []
+        for raw in findings:
+            fid = _insert(ctx, issue, raw, observed_at, generated_by, actor, now)
+            ids.append(fid)
+            for old in raw.get("supersedes") or []:
+                _link(ctx, fid, old, "supersedes", raw.get("reason"), actor, now)
+    return _hydrate(ctx.conn, [_get_row(ctx.conn, i) for i in ids])
+
+
+def link_findings(ctx, from_id, to_id, relation, reason=None, actor=None):
+    """`supersedes`: from_id replaces to_id. `disputed`: both stay current, in tension."""
+    actor, now = ctx.actor(actor), utcnow()
+    with tx(ctx.conn):
+        _link(ctx, from_id, to_id, relation, reason, actor, now)
+    return [get_finding(ctx, from_id), get_finding(ctx, to_id)]
+
+
+def review_finding(ctx, fid, verdict, note=None, actor=None):
+    """A person confirms a finding (`verified`) or rejects it (`rejected`)."""
+    if verdict not in VERDICTS:
+        raise ValidationError(f"verdict must be one of {', '.join(VERDICTS)}", field="verdict")
+    actor, now = ctx.actor(actor), utcnow()
+    with tx(ctx.conn):
+        row = _get_row(ctx.conn, fid)
+        if verdict == "verified":
+            if row["status"] == "rejected":
+                raise ValidationError("a rejected finding cannot be verified", field="verdict")
+            ctx.conn.execute("UPDATE finding SET verified_by=?, verified_at=?, review_note=? WHERE id=?",
+                             (actor, now, note, row["id"]))
+        else:
+            ctx.conn.execute("UPDATE finding SET status='rejected', verified_by=?, verified_at=?,"
+                             " review_note=? WHERE id=?", (actor, now, note, row["id"]))
+            # Restore what this finding alone had superseded.
+            ctx.conn.execute("UPDATE finding SET status='current', superseded_by=NULL"
+                             " WHERE superseded_by=? AND status='superseded'", (row["id"],))
+        events.record(conn=ctx.conn, issue_id=row["issue_id"], issue_key=row["issue_key"],
+                      actor=actor, kind="updated", field="finding_review",
+                      old=row["status"], new=f"F{row['id']} {verdict}", note=note, at=now)
+    return get_finding(ctx, row["id"])
+
+
+def import_findings(ctx, records, generated_by=None, actor=None):
+    """Load an ingest run's findings.json, preserving statuses and links.
+
+    Records use the ingest format: id ("F12"), source, entities, kind, claim,
+    quote, settled_at, status, supersedes, disputed_with, checks. All-or-nothing:
+    one transaction. Superseded findings are inserted current and become
+    superseded through their links, applied in the order they were made; the
+    result is compared with each record's status and any mismatch is reported.
+    """
+    if not isinstance(records, list) or not records:
+        raise ValidationError("records must be a non-empty list", field="records")
+    actor, now = ctx.actor(actor), utcnow()
+    idmap, issues = {}, {}
+    with tx(ctx.conn):
+        for r in records:
+            key = (r.get("source") or r.get("issue") or "").strip().upper()
+            if key not in issues:
+                issues[key] = _row(ctx, key)
+            status = "rejected" if r.get("status") == "rejected" else "current"
+            idmap[r["id"]] = _insert(ctx, issues[key], {**r, "status": status},
+                                     None, generated_by, actor, now)
+        linked = set()
+        for r in sorted(records, key=lambda r: (r.get("settled_at") or "", int(str(r["id"]).lstrip("Ff")))):
+            for old in r.get("supersedes") or []:
+                if old in idmap:
+                    _link(ctx, idmap[r["id"]], idmap[old], "supersedes", None, actor, now)
+            for other in r.get("disputed_with") or []:
+                pair = tuple(sorted((r["id"], other)))
+                if other in idmap and pair not in linked:
+                    linked.add(pair)
+                    _link(ctx, idmap[r["id"]], idmap[other], "disputed", None, actor, now)
+    mismatches = []
+    for r in records:
+        got = _get_row(ctx.conn, idmap[r["id"]])["status"]
+        if got != (r.get("status") or "current"):
+            mismatches.append({"id": r["id"], "expected": r.get("status"), "got": got})
+    return {"imported": len(idmap), "ids": {k: v for k, v in idmap.items()},
+            "mismatches": mismatches}

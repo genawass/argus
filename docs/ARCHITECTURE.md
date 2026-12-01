@@ -3,9 +3,9 @@
 The system as built. [`SPEC.md`](../SPEC.md) is the original pre-build spec and
 is kept for the record; where the two disagree, this file is correct.
 
-At a glance: 9,732 lines of Python, 260 tests, no third-party dependencies.
-12 application tables, 42 HTTP endpoints,
-19 MCP tools, 6 watch providers, 3 metric parsers, 3 systemd timers.
+At a glance: 10,416 lines of Python in `tam/` and `tests/`, 299 tests, no third-party
+dependencies. 15 application tables, 48 HTTP endpoints, 23 MCP tools, 6 watch providers,
+3 metric parsers, 3 systemd timers.
 
 ---
 
@@ -89,6 +89,7 @@ either way.
 | `metric` | numeric observations over time |
 | `target` | acceptance criteria as data |
 | `param` | run configuration |
+| `finding`, `finding_entity`, `finding_link` | what the board has learned per entity (§4b) |
 | `issue_fts*` | FTS5 index, with a LIKE fallback if unavailable |
 
 Migrations are numbered SQL files, forward-only, each applied inside its own
@@ -195,6 +196,26 @@ from one working quietly.
 errors and warns on stderr.
 
 ---
+
+## 4b. Findings
+
+A finding is one claim the next engineer working on an entity (a model, dataset or
+tool label) should know before starting: a measured result, something ruled out, a
+correction, or an operational pitfall. Each carries a verbatim quote from the issue
+it came from. The off-core ingest job (`tools/knowledge_ingest`) proposes them over
+the API, so the core stays model-free. A person verifies or rejects them.
+
+The core holds the rules:
+- A finding needs a quote, a known kind and at least one entity.
+- `supersedes` links two current findings that share an entity, and makes the target
+  superseded.
+- `disputed` leaves both current, so a reader sees the tension instead of two silently
+  contradictory claims.
+- Rejecting a finding restores whatever it alone had superseded, so a human rejection
+  cannot leave valid findings hidden.
+- Every write is audited on the source issue.
+- `import_findings` loads an ingest run's `findings.json` in one transaction, statuses
+  preserved, and reports any mismatch.
 
 ## 5. Scheduling
 
