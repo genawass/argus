@@ -390,6 +390,44 @@ class RemoteService:
         data, _ = self._call("DELETE", f"/api/issues/{key}/params", {"name": name})
         return data
 
+    # -- findings (TAM-859) ---------------------------------------------------
+    def add_findings(self, key, findings_, observed_at=None, generated_by=None, actor=None):
+        data, _ = self._call("POST", f"/api/issues/{key}/findings",
+                             {"findings": findings_, "observed_at": observed_at,
+                              "generated_by": generated_by,
+                              "actor": actor or self.config.actor})
+        return data
+
+    def list_findings(self, entity=None, issue=None, status=None, limit=None):
+        if isinstance(status, (list, tuple)):
+            status = ",".join(status)
+        data, _ = self._call("GET", "/api/findings",
+                             params={"entity": entity, "issue": issue, "status": status,
+                                     "limit": limit})
+        return data
+
+    def get_finding(self, finding_id):
+        data, _ = self._call("GET", f"/api/findings/{finding_id}")
+        return data
+
+    def link_findings(self, from_id, to_id, relation, reason=None, actor=None):
+        data, _ = self._call("POST", f"/api/findings/{from_id}/links",
+                             {"to": to_id, "relation": relation, "reason": reason,
+                              "actor": actor or self.config.actor})
+        return data
+
+    def review_finding(self, finding_id, verdict, note=None, actor=None):
+        data, _ = self._call("POST", f"/api/findings/{finding_id}/review",
+                             {"verdict": verdict, "note": note,
+                              "actor": actor or self.config.actor})
+        return data
+
+    def import_findings(self, records, generated_by=None, actor=None):
+        data, _ = self._call("POST", "/api/findings/import",
+                             {"records": records, "generated_by": generated_by,
+                              "actor": actor or self.config.actor})
+        return data
+
     def heartbeat(self, key, ref="run", **kw):
         data, _ = self._call("POST", f"/api/issues/{key}/heartbeat",
                              {"ref": ref, **kw})
