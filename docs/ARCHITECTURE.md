@@ -3,8 +3,8 @@
 The system as built. [`SPEC.md`](../SPEC.md) is the original pre-build spec and
 is kept for the record; where the two disagree, this file is correct.
 
-At a glance: 10,416 lines of Python in `tam/` and `tests/`, 299 tests, no third-party
-dependencies. 15 application tables, 48 HTTP endpoints, 23 MCP tools, 6 watch providers,
+At a glance: 11,705 lines of Python in `tam/` and `tests/`, 360 tests, no third-party
+dependencies. 15 application tables, 49 HTTP endpoints, 24 MCP tools, 6 watch providers,
 3 metric parsers, 3 systemd timers.
 
 ---
@@ -109,7 +109,10 @@ weight:
   link. Enforced on creation too.
 
 Status changes go only through `transition()`, never `update()`, so the matrix
-cannot be bypassed. Links are stored as inverse pairs with cycle detection on
+cannot be bypassed. `rename_label` changes a label board-wide in one transaction (merging
+into an existing name, carrying findings along) and is recorded as a single
+board-level `label_renamed` event rather than an edit on every issue, so it does
+not read as activity on them. Links are stored as inverse pairs with cycle detection on
 the `blocks` graph. Subtask nesting is one level deep.
 
 Every mutation writes an `event` row with actor, field, old and new value. This
