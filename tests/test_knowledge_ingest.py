@@ -1,0 +1,99 @@
+"""tools/knowledge_ingest: the deterministic parts that decide what a model may claim."""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "knowledge_ingest"))
+
+import ingest  # noqa: E402
+from common import norm, numbers_in  # noqa: E402
+
+ISSUE = {
+    "key": "TAM-9", "title": "Train", "type": "task", "labels": ["navy"], "parent": None,
+    "body": "Baseline run.", "entities": ["navy"], "params": {"lr": 0.001}, "targets": [],
+    "history": [
+        {"kind": "transitioned", "at": "2026-08-01T00:00:00Z", "actor": "a", "old": "todo", "new": "done"},
+        {"kind": "transitioned", "at": "2026-09-01T00:00:00Z", "actor": "a", "old": "done", "new": "in_progress",
+         "note": "reopened"},
+    ],
+    "metrics_all": [{"name": "map50", "value": 0.8572, "at": "2026-07-30T00:00:00Z"},
+                    {"name": "map50", "value": 0.9001, "at": "2026-08-20T00:00:00Z"}],
+    "comments": [
+        {"author": "agent", "created_at": "2026-07-31T00:00:00Z", "body": "Best mAP50 0.8572 at epoch 154."},
+        {"author": "scanner", "created_at": "2026-07-31T01:00:00Z", "body": "[scan] changed running -> stopped"},
+        {"author": "agent", "created_at": "2026-08-20T00:00:00Z", "body": "Later: 0.9001, LATER COMMENT."},
+    ],
+}
+CUT = "2026-08-01T00:00:00Z"
+
+
+def raw(**kw):
+    base = {"entities": ["navy"], "kind": "result", "claim": "Best mAP50 0.8572",
+            "quote": "Best mAP50 0.8572 at epoch 154."}
+    base.update(kw)
+    return base
+
+
+class DigestTest(unittest.TestCase):
+    def test_cutoff_hides_later_content_and_scanner(self):
+        text = ingest.digest(ISSUE, CUT)
+        self.assertIn("Best mAP50 0.8572", text)
+        self.assertNotIn("LATER COMMENT", text)
+        self.assertNotIn("[scan]", text)
+        self.assertNotIn("reopened", text)            # status move after the cutoff
+        self.assertIn('"map50": 0.8572', text)        # latest metric as of the cutoff
+        self.assertNotIn("0.9001", text)
+
+    def test_numeric_context_respects_cutoff(self):
+        self.assertIn("0.8572", ingest.numeric_context(ISSUE, CUT))
+        self.assertNotIn("0.9001", ingest.numeric_context(ISSUE, CUT))
+
+
+class CheckTest(unittest.TestCase):
+    def run_check(self, r, findings=()):
+        text = norm(ingest.digest(ISSUE, CUT))
+        return ingest.check(r, ISSUE, list(findings), ingest.numeric_context(ISSUE, CUT), text)
+
+    def test_verbatim_quote_accepted(self):
+        _, status, checks, _ = self.run_check(raw(quote="best  mAP50 0.8572\nat epoch 154"))
+        self.assertEqual(status, "current")
+        self.assertTrue(checks["quote_ok"])
+
+    def test_paraphrased_quote_rejected(self):
+        _, status, checks, _ = self.run_check(raw(quote="the best mAP50 was 0.8572"))
+        self.assertEqual(status, "rejected")
+        self.assertFalse(checks["quote_ok"])
+
+    def test_quote_from_after_the_cutoff_rejected(self):
+        _, status, _, _ = self.run_check(raw(quote="Later: 0.9001, LATER COMMENT."))
+        self.assertEqual(status, "rejected")
+
+    def test_number_not_in_source_flagged(self):
+        _, status, checks, _ = self.run_check(raw(claim="Best mAP50 0.8580"))
+        self.assertEqual(status, "current")           # quote is fine; the number is flagged
+        self.assertEqual(checks["numbers_unverified"], ["0.8580"])
+
+    def test_entity_the_issue_does_not_carry_is_dropped(self):
+        ents, status, checks, _ = self.run_check(raw(entities=["yolo2e"]))
+        self.assertEqual((ents, status), ([], "rejected"))
+        self.assertEqual(checks["entities_dropped"], ["yolo2e"])
+
+    def test_supersedes_only_current_same_entity_findings(self):
+        prior = [{"id": "F1", "entities": ["navy"], "status": "current"},
+                 {"id": "F2", "entities": ["yolo2e"], "status": "current"},
+                 {"id": "F3", "entities": ["navy"], "status": "superseded"}]
+        _, _, checks, good = self.run_check(raw(kind="supersedes", supersedes=["F1", "F2", "F3", "F9"]),
+                                            prior)
+        self.assertEqual(good, ["F1"])
+        self.assertEqual(checks["supersedes_invalid"], ["F2", "F3", "F9"])
+
+
+class NumbersTest(unittest.TestCase):
+    def test_trivial_integers_ignored(self):
+        self.assertEqual(numbers_in("epoch 3 of 50, mAP 0.86, 1,234 boxes, 98.8%"),
+                         {"50", "0.86", "1234", "98.8"})
+
+
+if __name__ == "__main__":
+    unittest.main()

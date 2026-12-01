@@ -1,0 +1,19 @@
+{
+ "_doc": "The 7 rediscovery cases from the TAM-845 value check (comment 5242). earlier = where the knowledge was first recorded; later = the issue that re-hit it. keywords locate the matching finding (case-insensitive regex).",
+ "cases": [
+  {"id": "pythonpath", "entity": "yolo2e", "earlier": ["TAM-138"], "later": ["TAM-143", "TAM-194"],
+   "keywords": "PYTHONPATH|src[- ]layout|No module named"},
+  {"id": "val-img-size", "entity": "yolo2e", "earlier": ["TAM-139"], "later": ["TAM-196"],
+   "keywords": "img[-_]size|imgsz"},
+  {"id": "warmup-key", "entity": "yolo2e", "earlier": ["TAM-134"], "later": ["TAM-191"],
+   "keywords": "yolo2e_warmup_epochs"},
+  {"id": "yolov7-full-baseline", "entity": "navy", "earlier": ["TAM-143"], "later": ["TAM-306", "TAM-307"],
+   "keywords": "0\\.8694|0\\.6312|full[- ]run"},
+  {"id": "nms-test", "entity": "navy", "earlier": ["TAM-33"], "later": ["TAM-95"],
+   "keywords": "NMS"},
+  {"id": "hard-negatives", "entity": "navy", "earlier": ["TAM-70"], "later": ["TAM-78"],
+   "keywords": "7113|hard negative|negatives|unlabel"},
+  {"id": "nir-dataset", "entity": "navy", "earlier": ["TAM-71"], "later": ["TAM-78"],
+   "keywords": "non_dup|fixed_barges|fix_barges"}
+ ]
+}
