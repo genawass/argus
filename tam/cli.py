@@ -709,6 +709,16 @@ def cmd_heartbeat(svc, args):
     return Out(result, f"{args.key} heartbeat {args.ref} #{result['beats']}{extra}")
 
 
+def cmd_export(svc, args):
+    from . import export as export_mod
+    r = export_mod.export(svc, args.dir, project=args.project,
+                          wikilinks=args.wikilinks)
+    text = (f"exported {r['issues']} issues and {r['events']} events "
+            f"to {r['dir']} ({r['files']} files")
+    text += f", {r['removed']} stale removed)" if r["removed"] else ")"
+    return Out(r, text)
+
+
 def cmd_backup(svc, args):
     r = svc.backup(dest=args.to, keep=args.keep)
     text = (f"  backed up {r['issues']} issues -> {r['path']}\n"
@@ -999,6 +1009,13 @@ def build_parser():
     p.add_argument("--source")
     p.add_argument("--timeout", type=int, metavar="SECONDS",
                    help="silence after this long means stopped (default 900)")
+
+    p = leaf(sub, "export", cmd_export,
+             help="write the board as linked markdown (OKF / LLM-wiki shape)")
+    p.add_argument("dir", help="output directory; new, empty, or a previous export")
+    p.add_argument("--project", help="export one project only")
+    p.add_argument("--wikilinks", action="store_true",
+                   help="link with [[wikilinks]] (Obsidian) instead of markdown links")
 
     p = leaf(sub, "backup", cmd_backup, help="consistent snapshot of the database")
     p.add_argument("--to", metavar="DIR")
