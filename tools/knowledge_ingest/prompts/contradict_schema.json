@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["relations"],
+  "properties": {
+    "relations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["new", "old", "relation", "reason"],
+        "properties": {
+          "new": {"type": "string"},
+          "old": {"type": "string"},
+          "relation": {"type": "string", "enum": ["new_supersedes_old", "old_supersedes_new", "disputed"]},
+          "reason": {"type": "string"}
+        }
+      }
+    }
+  }
+}
