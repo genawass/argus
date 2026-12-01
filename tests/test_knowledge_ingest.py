@@ -50,6 +50,42 @@ class DigestTest(unittest.TestCase):
         self.assertNotIn("0.9001", ingest.numeric_context(ISSUE, CUT))
 
 
+PARAM_ISSUE = dict(ISSUE, params={"lr": 0.001, "merged_to_develop": "405fa61", "legacy": 7},
+                   history=ISSUE["history"] + [
+                       {"kind": "updated", "field": "params", "new": "lr", "at": "2026-07-01T00:00:00Z"},
+                       {"kind": "updated", "field": "params", "new": "merged_to_develop,lr",
+                        "at": "2026-08-28T05:34:57Z"},
+                   ])
+
+
+class ParamsAsOfTest(unittest.TestCase):
+    """TAM-855: a param set after the step must not reach the model or verify a number."""
+
+    def test_param_set_after_cutoff_is_hidden(self):
+        # lr was re-set after the cutoff too, so its value at the cutoff is unknown.
+        self.assertEqual(ingest.params_as_of(PARAM_ISSUE, CUT), {})
+        text = ingest.digest(PARAM_ISSUE, CUT)
+        self.assertNotIn("405fa61", text)
+        self.assertNotIn("merged_to_develop", text)
+
+    def test_param_last_set_before_cutoff_is_shown(self):
+        later = "2026-09-01T00:00:00Z"
+        self.assertEqual(ingest.params_as_of(PARAM_ISSUE, later),
+                         {"lr": 0.001, "merged_to_develop": "405fa61"})
+
+    def test_param_with_no_setting_event_is_omitted_under_a_cutoff(self):
+        self.assertNotIn("legacy", ingest.params_as_of(PARAM_ISSUE, "2026-12-01T00:00:00Z"))
+
+    def test_no_cutoff_shows_everything(self):
+        self.assertEqual(ingest.params_as_of(PARAM_ISSUE), PARAM_ISSUE["params"])
+
+    def test_later_param_does_not_verify_a_number(self):
+        issue = dict(PARAM_ISSUE, params={"job": 38754}, history=ISSUE["history"] + [
+            {"kind": "updated", "field": "params", "new": "job", "at": "2026-09-01T00:00:00Z"}])
+        self.assertNotIn("38754", ingest.numeric_context(issue, CUT))
+        self.assertIn("38754", ingest.numeric_context(issue, "2026-09-02T00:00:00Z"))
+
+
 class CheckTest(unittest.TestCase):
     def run_check(self, r, findings=()):
         text = norm(ingest.digest(ISSUE, CUT))
