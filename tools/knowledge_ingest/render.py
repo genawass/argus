@@ -39,6 +39,9 @@ def page(entity, findings):
         for f in items:
             flag = " ⚠ unverified numbers: " + ", ".join(f["checks"]["numbers_unverified"]) \
                 if f["checks"]["numbers_unverified"] else ""
+            if f.get("disputed_with"):          # TAM-858: two current findings in tension
+                flag += " ⚠ disputed with " + ", ".join(
+                    f"{d} [{by_id[d]['source']}]" for d in f["disputed_with"] if d in by_id)
             out.append(f"- {f['claim']} [{f['source']}] ({f['id']}){flag}")
         out.append("")
     if sup:
