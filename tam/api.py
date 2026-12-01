@@ -378,10 +378,17 @@ def h_heartbeat(svc, m, params, body):
 
 
 def h_recent_events(svc, m, params, body):
-    """Change feed over the audit log. Poll with ?since=<iso>."""
+    """Change feed over the audit log. Poll with ?since=<iso>.
+
+    Newest first, capped at `limit` (default 500): a window with more events
+    than that loses its oldest ones. Page backwards with `before=<id>`, the
+    smallest event id received; `until=<iso>` (exclusive) ends a time window.
+    """
     since = (params.get("since") or [""])[0]
+    until = (params.get("until") or [""])[0] or None
+    before = (params.get("before") or [""])[0] or None
     limit = int((params.get("limit") or [500])[0])
-    events = svc.recent_events(since, limit)
+    events = svc.recent_events(since, limit, until=until, before=before)
     return 200, [e.to_dict() for e in events], {"count": len(events)}
 
 

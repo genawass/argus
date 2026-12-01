@@ -232,6 +232,120 @@ class TestSlurmStateOverride(TamTestCase):
         self.assertNotIn("state_override", obs.detail)
 
 
+class TestFinishedSlurmVerdictSettles(TamTestCase):
+    """Regression (TAM-850): finished jobs flapped between stopped and succeeded.
+
+    Every watch whose verdict came from `state_patterns` flipped to the
+    scheduler's `succeeded` in the same scan, then back 15-45 minutes later, on
+    logs that had not changed since September. In those scans the log read
+    failed, the empty result looked like "no abort pattern", and the override
+    was dropped. Each flip posted a comment and bumped `updated_at` on a closed
+    issue.
+    """
+
+    ABORTED = "epoch 98/299\n### TASK STOPPED - USER ABORTED ###\n"
+    CONFIG = {"parser": "yolo",
+              "state_patterns": {providers.STOPPED: "USER ABORTED"}}
+
+    def setUp(self):
+        super().setUp()
+        self.issue = self.mk("aborted training")
+        self.svc.add_watch(self.issue.key, "slurm", "38732", config=self.CONFIG)
+        self.reads = 0
+
+    def scan(self, log_text):
+        """One scan of a job that left the queue long ago and ended COMPLETED."""
+        from tam.providers import builtin
+
+        def run(cmd, *a, **kw):
+            if cmd[0] == "squeue":
+                return 1, "", "Invalid job id"
+            if cmd[0] == "sacct":
+                return 0, "COMPLETED|01:19:19|0:0|2026-09-01T12:46:53|docker_job", ""
+            return 1, "", "Invalid job id"           # scontrol: forgotten
+
+        def read(path, host=None, **kw):
+            self.reads += 1
+            return log_text
+
+        with mock.patch.object(builtin.shutil, "which", return_value="/usr/bin/x"), \
+             mock.patch.object(builtin, "run", side_effect=run), \
+             mock.patch.object(builtin, "_read_text", side_effect=read), \
+             mock.patch.object(builtin.SlurmProvider, "_stdout_path",
+                               return_value="/nfs/slurm_logs/docker_job_38732.out"):
+            return self.svc.scan()["results"][0]
+
+    def scanner_comments(self):
+        return [c for c in self.svc.list_comments(self.issue.key)
+                if c.author == "scanner"]
+
+    def test_an_unreadable_log_keeps_the_verdict(self):
+        self.assertEqual(self.scan(self.ABORTED)["state"], providers.STOPPED)
+        row = self.scan(None)                        # NFS hiccup
+        self.assertEqual(row["state"], providers.STOPPED)
+        self.assertTrue(row["detail"]["log_unreadable"])
+        self.assertTrue(row["detail"]["state_override"]["carried"])
+        self.assertEqual(self.scan(self.ABORTED)["state"], providers.STOPPED)
+        self.assertEqual(self.scanner_comments(), [])
+
+    def test_a_settled_verdict_is_not_reread(self):
+        self.scan(self.ABORTED)
+        self.scan(self.ABORTED)                      # second read settles it
+        self.assertEqual(self.reads, 2)
+        for _ in range(3):
+            row = self.scan(None)                    # would fail if read
+            self.assertEqual(row["state"], providers.STOPPED)
+            self.assertIn("settled", row["detail"])
+        self.assertEqual(self.reads, 2)
+        self.assertEqual(self.scanner_comments(), [])
+
+    def test_a_settled_job_stops_parsing_metrics(self):
+        """Re-parsing a finished log re-recorded its final metrics every scan
+        whenever two watches on one issue shared metric names."""
+        from tam.providers import builtin
+        with mock.patch.object(builtin, "_extract",
+                               return_value=({"recall": 0.5}, 98)) as extract:
+            self.scan(self.ABORTED)
+            self.scan(self.ABORTED)
+            self.assertEqual(extract.call_count, 2)
+            self.scan(self.ABORTED)
+            self.assertEqual(extract.call_count, 2)
+
+    def test_editing_the_config_unsettles_the_verdict(self):
+        self.scan(self.ABORTED)
+        self.scan(self.ABORTED)
+        w = self.svc.list_watches(self.issue.key)[0]
+        self.svc.conn.execute(
+            "UPDATE watch SET config=? WHERE id=?",
+            (json.dumps({"state_patterns": {providers.STOPPED: "NEVER"}}), w["id"]))
+        self.svc.conn.commit()
+        row = self.scan(self.ABORTED)
+        self.assertEqual(self.reads, 3)
+        self.assertEqual(row["state"], providers.SUCCEEDED)
+
+    def test_a_first_read_does_not_settle(self):
+        """sacct can report the end before the last lines reach NFS."""
+        row = self.scan("epoch 297/299\n")
+        self.assertNotIn("settled", row["detail"])
+        row = self.scan(self.ABORTED)                # the tail landed late
+        self.assertEqual(row["state"], providers.STOPPED)
+        self.assertNotIn("settled", row["detail"])
+
+
+class TestReadText(TamTestCase):
+    def test_a_missing_file_is_none_and_an_empty_one_is_empty(self):
+        from tam.providers.builtin import _read_text
+        empty = self.root / "empty.log"
+        empty.write_text("")
+        self.assertEqual(_read_text(str(empty)), "")
+        self.assertIsNone(_read_text(str(self.root / "nope.log")))
+
+    def test_a_timeout_is_none(self):
+        from tam.providers import builtin
+        with mock.patch.object(builtin, "sh", return_value=(1, "", "timed out")):
+            self.assertIsNone(builtin._read_text("/x.log"))
+
+
 class TestHttpProvider(TamTestCase):
     def probe(self, config, payload, status=200):
         class FakeResponse:

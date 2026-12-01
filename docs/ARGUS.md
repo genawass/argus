@@ -232,7 +232,10 @@ tamapi POST /api/scan -d '{"issue":"TAM-23"}'         # probe watches now
 ```
 
 `GET /api/events?since=` is the cheap way to catch up on what changed while you
-were working, rather than re-reading the board.
+were working, rather than re-reading the board. It returns the newest events
+first, at most `limit` (default 500). A busier window silently loses its oldest
+events, so page back with `&before=<smallest id received>` until a page comes
+back empty. `&until=<iso>` ends the window (exclusive).
 
 Full endpoint reference: [`docs/API.md`](docs/API.md) — 48 endpoints, generated
 from the route table so it cannot drift.

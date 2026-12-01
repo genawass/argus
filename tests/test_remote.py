@@ -59,6 +59,13 @@ class TestRemoteParity(RemoteTestCase):
         self.assertEqual(self.remote.latest_metrics(issue.key)["recall"]["value"],
                          0.9)
         self.assertTrue(self.remote.recent_events("2000-01-01T00:00:00Z"))
+        self.assertEqual(self.remote.recent_events("2000-01-01T00:00:00Z",
+                                                   until="2000-01-02T00:00:00Z"),
+                         [])
+        newest = self.remote.recent_events("2000-01-01T00:00:00Z", limit=1)
+        self.assertTrue(all(
+            e.id < newest[0].id
+            for e in self.remote.recent_events("2000", before=newest[0].id)))
 
     def test_params_and_heartbeat_work_remotely(self):
         issue = self.svc.create_issue(title="pushed")
