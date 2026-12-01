@@ -237,6 +237,9 @@ class Service:
     def import_findings(self, records, generated_by=None, actor=None):
         return findings.import_findings(self, records, generated_by, actor)
 
+    def issue_knowledge(self, key, full=False):
+        return findings.issue_knowledge(self, key, full)
+
     def heartbeat(self, key, ref="run", **kw):
         return observe.heartbeat(self, key, ref, **kw)
 

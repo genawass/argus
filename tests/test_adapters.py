@@ -652,3 +652,47 @@ class TestLabelRenameParity(CliMixin, HttpMixin, McpMixin, TamTestCase):
         _, mcp = self.call(self.server, "tam_rename_label", {"old": "a", "new": "a"})
         self.assertEqual((cli, status, body["error"]["code"], mcp["error"]["code"]),
                          ("validation", 400, "validation", "validation"))
+
+
+class TestKnowledgeParity(CliMixin, HttpMixin, McpMixin, TamTestCase):
+    """An issue read carries the same knowledge block on every surface (TAM-861)."""
+
+    def setUp(self):
+        super().setUp()
+        self.config.token_path.parent.mkdir(parents=True, exist_ok=True)
+        self.config.token_path.write_text("parity-token\n")
+        self.start_api()
+        self.server = self.mcp_server()
+        src = self.svc.create_issue(title="source", labels=["navy"]).key
+        self.key = self.svc.create_issue(title="reader", labels=["navy"]).key
+        for n in range(7):
+            self.svc.add_findings(src, [{"kind": "pitfall" if n == 3 else "result",
+                                         "claim": f"fact {n}", "quote": f"fact {n}",
+                                         "entities": ["navy"]}])
+
+    def read(self, mode=None):
+        cli_args = ["issue", "show", self.key] + (["--knowledge", mode] if mode else [])
+        cli = self.run_json(*cli_args)["data"]
+        _, body = self.http("GET", f"/api/issues/{self.key}" + (f"?knowledge={mode}" if mode else ""))
+        _, mcp = self.call(self.server, "tam_get_issue",
+                           {"key": self.key, **({"knowledge": mode} if mode else {})})
+        return cli, body["data"], mcp
+
+    def test_brief_full_and_none_are_identical(self):
+        for mode in (None, "full", "none"):
+            with self.subTest(mode=mode):
+                cli, http, mcp = self.read(mode)
+                self.assertEqual(cli.get("knowledge"), http.get("knowledge"))
+                self.assertEqual(http.get("knowledge"), mcp.get("knowledge"))
+        cli, _, _ = self.read()
+        self.assertEqual(len(cli["knowledge"]["entities"][0]["findings"]), 5)
+        self.assertEqual(cli["knowledge"]["entities"][0]["findings"][0]["claim"], "fact 3")
+        self.assertNotIn("knowledge", self.read("none")[0])
+
+    def test_a_bad_mode_is_refused_identically(self):
+        cli = self.run_json("issue", "show", self.key, "--knowledge", "all", expect=4)["error"]["code"]
+        status, body = self.http("GET", f"/api/issues/{self.key}?knowledge=all")
+        mcp_error, mcp = self.call(self.server, "tam_get_issue", {"key": self.key, "knowledge": "all"})
+        self.assertEqual((cli, status, body["error"]["code"], mcp["error"]["code"]),
+                         ("validation", 400, "validation", "validation"))
+        self.assertTrue(mcp_error)
