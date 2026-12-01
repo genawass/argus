@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["findings"],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["entities", "kind", "claim", "quote"],
+        "properties": {
+          "entities": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+          "kind": {"type": "string", "enum": ["result", "ruled_out", "supersedes", "pitfall"]},
+          "claim": {"type": "string"},
+          "quote": {"type": "string"},
+          "supersedes": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    }
+  }
+}
