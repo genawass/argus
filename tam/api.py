@@ -328,6 +328,45 @@ def h_remove_param(svc, m, params, body):
     return 200, svc.remove_param(m.group("key"), (body or {}).get("name")), None
 
 
+def h_list_findings(svc, m, params, body):
+    """Findings, filtered by entity, issue and/or status (comma-separated)."""
+    one = lambda k: (params.get(k) or [None])[0]  # noqa: E731
+    rows = svc.list_findings(entity=one("entity"), issue=one("issue"), status=one("status"),
+                             limit=int(one("limit")) if one("limit") else None)
+    return 200, rows, {"count": len(rows)}
+
+
+def h_get_finding(svc, m, params, body):
+    """One finding, with its entities and links."""
+    return 200, svc.get_finding(m.group("fid")), None
+
+
+def h_add_findings(svc, m, params, body):
+    """Record findings read from an issue. Body: findings, observed_at, generated_by."""
+    return 201, svc.add_findings(m.group("key"), body.get("findings"),
+                                 observed_at=body.get("observed_at"),
+                                 generated_by=body.get("generated_by"),
+                                 actor=body.get("actor")), None
+
+
+def h_link_findings(svc, m, params, body):
+    """Link two findings. Body: to, relation (supersedes|disputed), reason."""
+    return 201, svc.link_findings(m.group("fid"), body.get("to"), body.get("relation"),
+                                  reason=body.get("reason"), actor=body.get("actor")), None
+
+
+def h_review_finding(svc, m, params, body):
+    """Verify or reject a finding. Body: verdict (verified|rejected), note."""
+    return 200, svc.review_finding(m.group("fid"), body.get("verdict"), note=body.get("note"),
+                                   actor=body.get("actor")), None
+
+
+def h_import_findings(svc, m, params, body):
+    """Load an ingest run's findings.json, preserving statuses. Body: records, generated_by."""
+    return 201, svc.import_findings(body.get("records"), generated_by=body.get("generated_by"),
+                                    actor=body.get("actor")), None
+
+
 def h_heartbeat(svc, m, params, body):
     """Report liveness from a job TAM cannot observe directly."""
     body = body or {}
@@ -453,6 +492,12 @@ ROUTES = [
     ("POST", rf"^/api/issues/{KEY}/params$", h_set_params, True),
     ("DELETE", rf"^/api/issues/{KEY}/params$", h_remove_param, True),
     ("POST", rf"^/api/issues/{KEY}/heartbeat$", h_heartbeat, True),
+    ("GET", r"^/api/findings$", h_list_findings, True),
+    ("POST", r"^/api/findings/import$", h_import_findings, True),
+    ("GET", r"^/api/findings/(?P<fid>F?\d+)$", h_get_finding, True),
+    ("POST", r"^/api/findings/(?P<fid>F?\d+)/links$", h_link_findings, True),
+    ("POST", r"^/api/findings/(?P<fid>F?\d+)/review$", h_review_finding, True),
+    ("POST", rf"^/api/issues/{KEY}/findings$", h_add_findings, True),
 ]
 COMPILED = [(method, re.compile(pattern), fn, auth)
             for method, pattern, fn, auth in ROUTES]
