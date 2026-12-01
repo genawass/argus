@@ -27,8 +27,13 @@ python3 gate.py   $W summary                                 # all four gate num
   points up to the settle time. A param is shown only if it was last set at or before the
   settle. Its value is then exactly what it was, reconstructed from the `set_params` audit
   events (TAM-855). Targets are shown as definitions only.
-- **Each call sees the entity's findings accumulated so far**, so `supersedes` is detected
-  the way it would be in production. Nothing is re-read.
+- **Each call sees the relevant findings accumulated so far**, so `supersedes` is detected
+  the way it would be in production. Nothing is re-read. The context is capped
+  (`--context-limit`, default 40; 0 shows all). Findings from related issues (parent,
+  siblings, subtasks, links, the issue's own earlier settles) come first, and the rest are
+  filled by distinctive-token overlap with the issue (TAM-856). Unbounded, v0 showed up to
+  195 findings per step. At 30 or 40, every superseded finding v0 found was still visible
+  where it was superseded (`gate.py context`).
 
 ## What a model may claim
 
@@ -62,5 +67,5 @@ rendered.
 
 v0 passed its gate (TAM-852): 90% strict precision with 0 wrong findings, 6/7 rediscovery
 recall, and $7.01 for 83 steps on Sonnet 5.5. The production work is tracked under
-TAM-854. The params leak is fixed (TAM-855). The unbounded prompt (TAM-856), the missing
-open-issue trigger (TAM-857) and weak supersession (TAM-858) are known v0 limits.
+TAM-854. The params leak (TAM-855) and the unbounded prompt (TAM-856) are fixed. The
+missing open-issue trigger (TAM-857) and weak supersession (TAM-858) are known limits.

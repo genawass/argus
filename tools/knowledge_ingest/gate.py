@@ -5,6 +5,7 @@
     python3 gate.py WORKDIR cases             # recall of the 7 rediscovery cases
     python3 gate.py WORKDIR cost              # tokens, cost and time
     python3 gate.py WORKDIR summary           # all of it, plus review.json verdicts if present
+    python3 gate.py WORKDIR context           # context-selector check against an unbounded run
 
 Precision is judged by a person (or a reviewer who did not write the findings), not by
 this script: it only draws a fixed-seed sample and lays each finding next to its source.
@@ -96,6 +97,49 @@ def cost(W):
     return {"calls": len(ok), "input_tokens": tin, "output_tokens": tout, "usd": usd}
 
 
+def pool_before(findings, at):
+    """Findings as they stood just before `at`: later ones dropped, statuses rewound."""
+    import copy
+    prior = [copy.deepcopy(f) for f in findings if f["settled_at"] < at]
+    for f in prior:
+        f["status"] = "rejected" if f["status"] == "rejected" else "current"
+    by_id = {f["id"]: f for f in prior}
+    for f in prior:
+        for sid in f.get("supersedes") or []:
+            if sid in by_id:
+                by_id[sid]["status"] = "superseded"
+    return prior
+
+
+def context(W, limits):
+    """Offline check of the context selector (TAM-856), from an unbounded run's findings.
+
+    For every supersession that run made, would the superseded finding still have been
+    shown at the step that superseded it, under each cap? Also: how many findings each step
+    would see. No model calls.
+    """
+    from ingest import select_findings
+    findings, order = load(W)
+    issues = {p.stem: read_json(p) for p in (W / "issues").glob("*.json")}
+    rows = {(r["key"], r["settled_at"]): r for r in order}
+    pairs = [(old, new) for new in findings for old in findings
+             if old["id"] in (new.get("supersedes") or [])]
+    for lim in limits:
+        kept, sizes = 0, []
+        for old, new in pairs:
+            issue = read_json(W / "issues" / f"{new['source']}.json")
+            text = digest(issue, new["settled_at"])
+            sel = select_findings(pool_before(findings, new["settled_at"]), issue, issues, lim, text)
+            kept += old["id"] in {f["id"] for f in sel}
+        for (key, at), r in rows.items():
+            issue = read_json(W / "issues" / f"{key}.json")
+            sizes.append(len(select_findings(pool_before(findings, at), issue, issues, lim,
+                                             digest(issue, at))))
+        sizes.sort()
+        print(f"limit {lim or 'all':>3}: superseded finding still visible {kept}/{len(pairs)} | "
+              f"shown per step median {sizes[len(sizes) // 2]}, max {sizes[-1]}")
+
+
 def summary(W):
     findings, _ = load(W)
     st = {s: sum(f["status"] == s for f in findings) for s in ("current", "superseded", "rejected")}
@@ -117,12 +161,14 @@ def summary(W):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("workdir")
-    ap.add_argument("cmd", choices=["sample", "cases", "cost", "summary"])
+    ap.add_argument("cmd", choices=["sample", "cases", "cost", "summary", "context"])
     ap.add_argument("--n", type=int, default=50)
+    ap.add_argument("--limits", default="0,20,30,40,60", help="context: caps to compare")
     a = ap.parse_args()
     W = Path(a.workdir)
     {"sample": lambda: sample(W, a.n), "cases": lambda: cases(W),
-     "cost": lambda: cost(W), "summary": lambda: summary(W)}[a.cmd]()
+     "cost": lambda: cost(W), "summary": lambda: summary(W),
+     "context": lambda: context(W, [int(x) for x in a.limits.split(",")])}[a.cmd]()
 
 
 if __name__ == "__main__":

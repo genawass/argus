@@ -86,6 +86,54 @@ class ParamsAsOfTest(unittest.TestCase):
         self.assertIn("38754", ingest.numeric_context(issue, "2026-09-02T00:00:00Z"))
 
 
+def finding(fid, source, claim, at, entities=("navy",), status="current"):
+    return {"id": fid, "source": source, "claim": claim, "settled_at": at,
+            "entities": list(entities), "status": status, "kind": "result"}
+
+
+class SelectFindingsTest(unittest.TestCase):
+    """TAM-856: bound the context without hiding what supersession needs."""
+
+    def setUp(self):
+        self.issue = {"key": "TAM-20", "parent": "TAM-1", "entities": ["navy"], "subtasks": [],
+                      "links": [{"type": "relates_to", "to": "TAM-7"}]}
+        self.issues = {"TAM-20": self.issue, "TAM-21": {"key": "TAM-21", "parent": "TAM-1"},
+                       "TAM-99": {"key": "TAM-99", "parent": None}}
+        self.pool = [finding(f"F{i}", "TAM-99", f"unrelated filler claim number {i}",
+                             f"2026-08-{i:02d}T00:00:00Z") for i in range(1, 21)]
+        self.pool += [
+            finding("F30", "TAM-7", "linked issue claim, no shared words", "2026-08-21T00:00:00Z"),
+            finding("F31", "TAM-21", "sibling claim, no shared words", "2026-08-22T00:00:00Z"),
+            finding("F32", "TAM-99", "job 38577 recall_ceiling measured", "2026-08-23T00:00:00Z"),
+            finding("F33", "TAM-99", "other entity", "2026-08-24T00:00:00Z", entities=["yolo2e"]),
+            finding("F34", "TAM-7", "superseded already", "2026-08-25T00:00:00Z", status="superseded"),
+        ]
+        self.text = "Retrain on job 38577; the recall_ceiling persists."
+
+    def select(self, limit):
+        return [f["id"] for f in ingest.select_findings(self.pool, self.issue, self.issues,
+                                                        limit, self.text)]
+
+    def test_zero_limit_shows_all_current_same_entity(self):
+        got = self.select(0)
+        self.assertEqual(len(got), 23)
+        self.assertNotIn("F33", got)                  # other entity
+        self.assertNotIn("F34", got)                  # not current
+
+    def test_cap_keeps_related_and_overlapping(self):
+        got = self.select(3)
+        self.assertEqual(set(got), {"F30", "F31", "F32"})
+
+    def test_cap_is_respected_and_order_is_stable(self):
+        got = self.select(5)
+        self.assertEqual(len(got), 3)                 # filler has no distinctive overlap
+        self.assertEqual(got, sorted(got, key=lambda i: int(i[1:])))
+
+    def test_related_keys(self):
+        self.assertEqual(ingest.related_keys(self.issue, self.issues),
+                         {"TAM-20", "TAM-1", "TAM-21", "TAM-7"})
+
+
 class CheckTest(unittest.TestCase):
     def run_check(self, r, findings=()):
         text = norm(ingest.digest(ISSUE, CUT))
