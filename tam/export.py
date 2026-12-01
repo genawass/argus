@@ -164,6 +164,8 @@ def _event_line(e):
                        f"{e.new_value or e.old_value or ''}".strip())
     elif e.kind == "updated" and e.field_name:
         what = f"set {_inline(e.field_name)}"
+    elif e.kind == "label_renamed":
+        what = f"label `{_inline(e.old_value)}` → `{_inline(e.new_value)}`"
     else:
         what = _inline(e.kind)
     note = f" — {_inline(e.note)}" if e.note else ""
