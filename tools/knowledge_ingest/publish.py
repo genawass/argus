@@ -26,6 +26,7 @@ import argparse
 import collections
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -92,6 +93,29 @@ class Api:
         return common.post(path, body)
 
 
+CITE = re.compile(r"\bF\d+\b")
+
+
+def cites(record, known_ids, issue_text):
+    """The tokens in a claim that refer to ingest findings, for the board to renumber.
+
+    Claims are written against the ingest's own numbering (what each step was shown), and
+    board ids differ once anything else has been added to the board. "F1" or "F821" in an
+    issue's own text means something else (a fold, a filter), so a token the source issue
+    contains is left alone."""
+    return sorted({t for t in CITE.findall(record.get("claim") or "")
+                   if t in known_ids and t not in issue_text})
+
+
+def issue_texts(W):
+    out = {}
+    for p in (Path(W) / "issues").glob("*.json"):
+        i = json.loads(p.read_text())
+        out[i["key"]] = " ".join([i.get("title") or "", i.get("body") or ""] +
+                                 [c.get("body") or "" for c in i.get("comments") or []])
+    return out
+
+
 def publish(W, records, api, generated_by, force=False, dry_run=False, log=print, adopt=False):
     state = read_json(W / "published.json") or {"api": os.environ.get("TAM_API_URL"),
                                                  "ids": {}, "links": []}
@@ -117,8 +141,13 @@ def publish(W, records, api, generated_by, force=False, dry_run=False, log=print
 
     actor = os.environ.get("TAM_ACTOR")
     if new:
-        res = api.post("/api/findings/import", {"records": new, "generated_by": generated_by,
-                                                "actor": actor})
+        texts, all_ids = issue_texts(W), {r["id"] for r in records}
+        send = []
+        for r in new:
+            c = cites(r, all_ids, texts.get(r["source"], ""))
+            send.append({**r, "cites": c} if c else r)
+        res = api.post("/api/findings/import", {"records": send, "generated_by": generated_by,
+                                                "actor": actor, "known": ids})
         ids.update({k: int(v) for k, v in res["ids"].items()})
         sent.update(k for k in links if k[0] in batch and k[1] in batch)
         state["links"] = sorted(sent)

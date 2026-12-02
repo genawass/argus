@@ -375,10 +375,16 @@ def h_review_finding(svc, m, params, body):
                                    actor=body.get("actor")), None
 
 
+def h_correct_claim(svc, m, params, body):
+    """Correct a finding's claim text, audited. Body: claim, reason. The quote never changes."""
+    return 200, {"changed": svc.correct_claim(m.group("fid"), body.get("claim"), body.get("reason"),
+                                              actor=body.get("actor"))}, None
+
+
 def h_import_findings(svc, m, params, body):
     """Load an ingest run's findings.json, preserving statuses. Body: records, generated_by."""
     return 201, svc.import_findings(body.get("records"), generated_by=body.get("generated_by"),
-                                    actor=body.get("actor")), None
+                                    actor=body.get("actor"), known=body.get("known")), None
 
 
 def h_heartbeat(svc, m, params, body):
@@ -519,6 +525,7 @@ ROUTES = [
     ("GET", r"^/api/findings/(?P<fid>F?\d+)$", h_get_finding, True),
     ("POST", r"^/api/findings/(?P<fid>F?\d+)/links$", h_link_findings, True),
     ("POST", r"^/api/findings/(?P<fid>F?\d+)/review$", h_review_finding, True),
+    ("POST", r"^/api/findings/(?P<fid>F?\d+)/claim$", h_correct_claim, True),
     ("POST", rf"^/api/issues/{KEY}/findings$", h_add_findings, True),
     ("GET", rf"^/api/issues/{KEY}/knowledge$", h_issue_knowledge, True),
 ]

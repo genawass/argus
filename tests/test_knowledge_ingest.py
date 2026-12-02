@@ -339,6 +339,13 @@ class LoadLinksTest(unittest.TestCase):
         self.assertEqual([(l["new"], l["old"]) for l in got], [("F3", "F1"), ("F5", "F1")])
 
 
+class CitesTest(unittest.TestCase):
+    def test_only_ingest_ids_absent_from_the_issue_text_count(self):
+        r = {"claim": "Replaces F12 and F3; fold F1 and filter F821 as in the issue"}
+        self.assertEqual(publish.cites(r, {"F12", "F3", "F1", "F821"}, "results for F1 and F821"),
+                         ["F12", "F3"])
+
+
 class PublishTest(HttpMixin, TamTestCase):
     """TAM-866: an ingest run reaches the board, and re-running it changes nothing."""
 
