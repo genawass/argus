@@ -212,6 +212,11 @@ class RemoteService:
         data, _ = self._call("GET", "/api/labels")
         return data
 
+    def rename_label(self, old, new, actor=None):
+        data, _ = self._call("POST", "/api/labels/rename",
+                             {"old": old, "new": new, "actor": actor or self.config.actor})
+        return data
+
     # -- comments / links / history ---------------------------------------
     def add_comment(self, key, body, author=None):
         payload = {"body": body, "author": author or self.config.actor}

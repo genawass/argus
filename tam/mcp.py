@@ -211,6 +211,10 @@ def t_review_finding(svc, a):
     return {"finding": svc.review_finding(a["id"], a["verdict"], note=a.get("note"))}
 
 
+def t_rename_label(svc, a):
+    return svc.rename_label(a["old"], a["new"])
+
+
 TOOLS = [
     {
         "name": "tam_create_issue",
@@ -529,6 +533,17 @@ TOOLS = [
             "required": ["id", "verdict"],
         },
         "fn": t_review_finding,
+    },
+    {
+        "name": "tam_rename_label",
+        "description": ("Rename a label on every issue that carries it, and on findings about "
+                        "it. Renaming into an existing label merges the two."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"old": STR, "new": STR},
+            "required": ["old", "new"],
+        },
+        "fn": t_rename_label,
     },
 ]
 

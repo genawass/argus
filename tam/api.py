@@ -212,6 +212,11 @@ def h_labels(svc, m, params, body):
     return 200, svc.list_labels(), None
 
 
+def h_rename_label(svc, m, params, body):
+    """Rename a label on every issue carrying it (`old`, `new`); into an existing label merges."""
+    return 200, svc.rename_label(body.get("old"), body.get("new"), actor=body.get("actor")), None
+
+
 def h_workflow(svc, m, params, body):
     """Publish the transition matrix so clients never hard-code a copy of it.
 
@@ -476,6 +481,7 @@ ROUTES = [
     ("POST", rf"^/api/digest/{DATE}/review$", h_review, True),
     ("GET", r"^/api/stats$", h_stats, True),
     ("GET", r"^/api/labels$", h_labels, True),
+    ("POST", r"^/api/labels/rename$", h_rename_label, True),
     ("GET", r"^/api/workflow$", h_workflow, True),
     ("GET", rf"^/api/projects/{PKEY}$", h_get_project, True),
     ("POST", rf"^/api/projects/{PKEY}/archive$", h_archive_project, True),

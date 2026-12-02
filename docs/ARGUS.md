@@ -69,10 +69,17 @@ to the same API, with the same behaviour and the same rules.
 ### 1. Find your work
 
 ```sh
-tamapi GET '/api/issues?labels=navy&status=todo,in_progress'
+tamapi GET '/api/issues?labels=data/navy&status=todo,in_progress'
 ```
 
 Filter by whatever scopes you: `labels`, `parent`, `priority`, `assignee`.
+
+**Label the entities you touch.** When you create an issue, give it one
+prefixed label for each thing it is about: `model/` (e.g. `model/yolo2e`),
+`data/` (`data/navy`), `hw/` (`hw/orin`), `tool/` (`tool/svtrainer`), `sys/`
+(`sys/svvmd`). Findings are filed and delivered by these labels, so an
+unlabelled issue neither receives nor contributes knowledge. Check
+`GET /api/labels` and reuse an existing name rather than inventing a spelling.
 `GET /api/issues?priority=p0,p1` is the general "what matters" query.
 
 ### 2. Read before acting
@@ -237,5 +244,5 @@ first, at most `limit` (default 500). A busier window silently loses its oldest
 events, so page back with `&before=<smallest id received>` until a page comes
 back empty. `&until=<iso>` ends the window (exclusive).
 
-Full endpoint reference: [`docs/API.md`](docs/API.md) — 48 endpoints, generated
+Full endpoint reference: [`docs/API.md`](docs/API.md) — 49 endpoints, generated
 from the route table so it cannot drift.
