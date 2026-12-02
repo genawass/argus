@@ -249,7 +249,7 @@ class ContradictionPassTest(unittest.TestCase):
 class CheckTest(unittest.TestCase):
     def run_check(self, r, findings=()):
         text = norm(ingest.digest(ISSUE, CUT))
-        return ingest.check(r, ISSUE, list(findings), ingest.numeric_context(ISSUE, CUT), text)
+        return ingest.check(r, ISSUE, list(findings), ingest.numeric_context(ISSUE, CUT), text, CUT)
 
     def test_verbatim_quote_accepted(self):
         _, status, checks, _ = self.run_check(raw(quote="best  mAP50 0.8572\nat epoch 154"))
@@ -269,6 +269,19 @@ class CheckTest(unittest.TestCase):
         _, status, checks, _ = self.run_check(raw(claim="Best mAP50 0.8580"))
         self.assertEqual(status, "current")           # quote is fine; the number is flagged
         self.assertEqual(checks["numbers_unverified"], ["0.8580"])
+
+    def test_restating_an_earlier_finding_of_the_same_issue_supersedes_it(self):
+        claim = "Best mAP50 0.8572 at epoch 154 on the navy_v2 baseline_run checkpoint"
+        early = finding("F1", "TAM-9", claim, "2026-07-01T00:00:00Z")
+        other = finding("F2", "TAM-8", claim, "2026-07-01T00:00:00Z")       # another issue
+        later = finding("F3", "TAM-9", claim, "2026-09-01T00:00:00Z")       # not earlier
+        _, status, checks, sup = self.run_check(raw(claim=claim + ", checked twice"),
+                                                [early, other, later])
+        self.assertEqual((status, sup, checks.get("restates")), ("current", ["F1"], "F1"))
+        text = norm(ingest.digest(ISSUE, CUT))
+        _, _, checks, sup = ingest.check(raw(claim="A different claim about warmup_epochs schedules"),
+                                         ISSUE, [early], ingest.numeric_context(ISSUE, CUT), text, CUT)
+        self.assertEqual((sup, checks.get("restates")), ([], None))
 
     def test_entity_the_issue_does_not_carry_is_dropped(self):
         ents, status, checks, _ = self.run_check(raw(entities=["yolo2e"]))
@@ -358,6 +371,20 @@ class PublishTest(HttpMixin, TamTestCase):
         records, n = publish.prepare(F, [{"new": "F4", "old": "F2", "relation": "disputed"}])
         self.assertEqual(n, 1)
         return records
+
+    def test_adopt_brings_back_reviews_made_on_the_board(self):
+        records = self.run_records()
+        self.run_publish(records)
+        ids = publish.read_json(self.W / "published.json")["ids"]
+        self.svc.review_finding(ids["F2"], "rejected")
+        self.svc.link_findings(ids["F4"], ids["F3"], "supersedes")
+        res = self.run_publish(records)
+        self.assertEqual(len(res["mismatches"]), 2)                    # not adopted: reported
+        res = self.run_publish(records, adopt=True)
+        self.assertEqual((sorted(res["adopted"]), res["mismatches"]), (["F2", "F3"], []))
+        by = {r["id"]: r for r in records}
+        self.assertEqual((by["F2"]["status"], by["F3"]["status"], by["F3"]["superseded_by"]),
+                         ("rejected", "superseded", "F4"))
 
     def test_first_publish_preserves_statuses_and_links(self):
         res = self.run_publish(self.run_records())

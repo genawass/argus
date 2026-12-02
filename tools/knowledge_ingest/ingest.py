@@ -228,7 +228,34 @@ def call_claude_cli(prompt, system, schema, args):
     return data, meta
 
 
-def check(raw, issue, findings, ctx_numbers, text_norm):
+RESTATE_JACCARD = 0.5
+
+
+def restated(claim, key, settled_at, ents, findings):
+    """The current finding from an earlier step of the same issue that `claim` restates, or None.
+
+    An issue ingested twice (a quiet point, then its settle) is shown its own earlier findings
+    and told not to repeat them, yet the model often re-records one with a detail or two
+    more: 58 such pairs on the board on 2026-12-02. Distinctive-token Jaccard >= 0.5 between
+    findings of one issue caught them without a false match in a sample; 0.4-0.5 mixed in
+    different claims about the same run, so the bar stays at 0.5.
+    """
+    want = tokens(claim)
+    if not want:
+        return None
+    best, score = None, RESTATE_JACCARD
+    for f in findings:
+        if (f.get("source") != key or f["status"] != "current" or f.get("settled_at", "") >= settled_at
+                or not set(f["entities"]) & set(ents)):
+            continue
+        have = tokens(f["claim"])
+        j = len(want & have) / len(want | have) if have else 0
+        if j >= score:
+            best, score = f["id"], j
+    return best
+
+
+def check(raw, issue, findings, ctx_numbers, text_norm, settled_at=None):
     by_id = {f["id"]: f for f in findings}
     ents = [e for e in raw.get("entities") or [] if e in issue["entities"]]
     quote_ok = bool(raw.get("quote")) and norm(raw["quote"]) in text_norm
@@ -245,9 +272,17 @@ def check(raw, issue, findings, ctx_numbers, text_norm):
         else:
             bad_sup.append(sid)
     status = "current" if quote_ok and ents and raw.get("kind") in KINDS_ALL else "rejected"
-    return ents, status, {"quote_ok": quote_ok, "numbers_unverified": unverified,
-                          "supersedes_invalid": bad_sup, "entities_dropped":
-                          sorted(set(raw.get("entities") or []) - set(ents))}, good_sup
+    checks = {"quote_ok": quote_ok, "numbers_unverified": unverified,
+              "supersedes_invalid": bad_sup, "entities_dropped":
+              sorted(set(raw.get("entities") or []) - set(ents))}
+    # A restatement of the issue's own earlier finding replaces it, so one version stays current.
+    if status == "current" and settled_at:
+        old = restated(raw.get("claim"), issue["key"], settled_at, ents, findings)
+        if old:
+            checks["restates"] = old
+            if old not in good_sup:
+                good_sup.append(old)
+    return ents, status, checks, good_sup
 
 
 def main():
@@ -315,7 +350,7 @@ def main():
         ctx = numeric_context(issue, row["settled_at"])
         added = 0
         for raw in data.get("findings") or []:
-            ents, status, checks, sup = check(raw, issue, findings, ctx, text_norm)
+            ents, status, checks, sup = check(raw, issue, findings, ctx, text_norm, row["settled_at"])
             fid = f"F{len(findings) + 1}"
             findings.append({"id": fid, "entities": ents or raw.get("entities") or [],
                              "kind": raw.get("kind"), "claim": raw.get("claim"),
