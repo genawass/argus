@@ -28,7 +28,7 @@ needs a decision today, in this order:
 2. **Due today**
 3. **Blocked** — call out anything blocked with no open blocker; that usually
    means the block is stale and the issue can move.
-4. **Stale** — open, untouched for a week. Often the real problem.
+4. **Stale** — open issues that went a week without activity since the last digest. Often the real problem. Ones quiet for longer are one count line; `tam list --stale 7` lists them all.
 5. **Triage queue** — never prioritised or dated.
 
 Skip empty sections silently. If the WIP limit is exceeded, say so plainly:
