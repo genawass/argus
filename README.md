@@ -657,3 +657,7 @@ completeness, concurrent writers against one database, and adapter parity.
 
 Forward-only. Rollback means restoring a snapshot (see [Backups](#backups)),
 which for a single-user SQLite database is the honest answer.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
