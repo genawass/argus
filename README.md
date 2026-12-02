@@ -463,7 +463,9 @@ cat deploy/bashrc-nudge.sh >> ~/.bashrc
 Sections in the digest: overdue · due today · due this week · in progress ·
 blocked (with blockers or reason) · stale (no activity in `stale_days`) ·
 triage queue (backlog, undated, still at default priority) · closed since last
-digest · counts with a delta against yesterday.
+digest · knowledge lint (findings to recheck) · dataset provenance (runs on a
+missing, deprecated or non-canonical dataset) · counts with a delta against
+yesterday. The last two are described in `docs/ARCHITECTURE.md` (Knowledge lint).
 
 ### Why not fully automatic?
 
@@ -609,6 +611,19 @@ for a private cluster network, not for an untrusted one.
   "api_host": "127.0.0.1", "api_port": 8787 }
 ```
 
+The knowledge lint reads three more keys, all optional:
+
+```json
+{ "datasets": { "navy": {
+    "canonical": "/mnt/datasets/data/detection/project_2d_navy_v6_non_dup_0.97_fixed",
+    "since": "2026-08-20T10:20:47Z", "source": "TAM-86",
+    "sha256": "<tools/dataset_fingerprint.py output>",
+    "allowed": [], "deprecated": [] } },
+  "dataset_roots": { "/workspace/data/detection": "/mnt/datasets/data/detection",
+                     "": "/mnt/datasets/data/detection" },
+  "finding_stale_weeks": 12 }
+```
+
 `TAM_HOME` (or `--home`) overrides the install root; `--db` overrides just the
 database file. Pointing `--db` elsewhere on its own still resolves digests and
 the API token against the original root — use `--home` to move everything.
@@ -619,7 +634,7 @@ the API token against the original root — use `--home` to move everything.
 python3 -m unittest discover -s tests -t .
 ```
 
-381 tests, no dependencies, roughly thirty seconds. They cover the transition
+404 tests, no dependencies, roughly thirty seconds. They cover the transition
 matrix exhaustively (every declared move legal, every undeclared one refused),
 both guards, link pairing and cycle detection, every query filter, audit
 completeness, concurrent writers against one database, and adapter parity.

@@ -3,7 +3,7 @@
 The system as built. [`SPEC.md`](../SPEC.md) is the original pre-build spec and
 is kept for the record; where the two disagree, this file is correct.
 
-At a glance: 12,290 lines of Python in `tam/` and `tests/`, 381 tests, no third-party
+At a glance: 12,992 lines of Python in `tam/` and `tests/`, 404 tests, no third-party
 dependencies. 15 application tables, 50 HTTP endpoints, 24 MCP tools, 6 watch providers,
 3 metric parsers, 3 systemd timers.
 
@@ -255,6 +255,39 @@ integrity-checked and discarded if it fails.
 The digest is deliberately dependency-free and offline so the record of "what
 the board looked like this morning" never has a gap, whether or not an agent is
 available.
+
+### Knowledge lint
+
+The digest also runs `tam/lint.py`, a set of deterministic checks with no model
+behind them. They produce two sections, each shown only when it has something to
+report.
+
+- **Knowledge lint** asks whether the findings are still true:
+  - findings whose source issue was reopened or cancelled after they were read;
+  - a `result` whose quoted summary metric has since changed (matched by issue,
+    name and source; training curves are excluded);
+  - entities with issues closed since their newest finding;
+  - findings never verified in `finding_stale_weeks`;
+  - `disputed` pairs nobody has reviewed.
+
+  Without the findings schema the section is skipped rather than failing.
+- **Dataset provenance** asks whether each open or recent run reads the data it
+  should. It flags a registered entity whose canonical dataset is missing, a run
+  on another copy of it, a run on a deprecated directory (by name, a `DEPRECATED`
+  file, or the registry), a missing data path, and a `dataset_sha256` that
+  differs from the registered one.
+
+The dataset registry is `datasets` in `config.json`, keyed by entity label.
+`dataset_roots` maps the paths that runs record, such as container mounts or
+relative paths under `""`, onto paths this host can check. A missing path is
+reported only where the lint knows where the data lives: a registered entity, or
+an absolute host path. A path for anything else may be on node-local disk.
+
+Each check takes `as_of`, and the board's state is rebuilt from the audit log,
+so a replay sees the past board. The motivating case is TAM-846. Replayed over
+the real navy history, the lint flags TAM-142/143/191 reading the pre-fix copy
+from 2026-08-30, and `canonical_missing` on 2026-11-09, the day the pre-fix copy
+was restored.
 
 ---
 

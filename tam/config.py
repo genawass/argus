@@ -36,6 +36,12 @@ DEFAULTS = {
     # the database lives on a network filesystem, where multi-host access
     # loses writes. Other hosts must go through the API.
     "db_host": None,
+    # Knowledge lint (tam/lint.py). `datasets` registers each entity's canonical
+    # dataset; `dataset_roots` maps recorded paths (container mounts, relative
+    # paths under "") onto paths this host can check.
+    "datasets": {},
+    "dataset_roots": {},
+    "finding_stale_weeks": 12,
 }
 
 
@@ -70,6 +76,9 @@ class Config:
     api_port: int = DEFAULTS["api_port"]
     api_allowed_hosts: list = field(default_factory=list)
     db_host: str | None = DEFAULTS["db_host"]
+    datasets: dict = field(default_factory=dict)
+    dataset_roots: dict = field(default_factory=dict)
+    finding_stale_weeks: int = DEFAULTS["finding_stale_weeks"]
     _overrides: dict = field(default_factory=dict, repr=False)
 
     @property
