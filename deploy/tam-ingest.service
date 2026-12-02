@@ -1,0 +1,13 @@
+[Unit]
+Description=TAM knowledge ingest (findings from settled and quiet issues)
+Documentation=file://__TAM_ROOT__/tools/knowledge_ingest/README.md
+
+[Service]
+Type=oneshot
+Environment=TAM_HOME=__TAM_HOME__
+# The job is an API client (it publishes over HTTP) and calls the model through
+# the Claude Code binary, so it needs the shared env: TAM_API_URL and the token.
+ExecStart=/bin/sh -c '. /mnt/datasets/tam/env.sh && exec python3 __TAM_ROOT__/tools/knowledge_ingest/run.py'
+# A normal night is a few minutes; the --max-run-usd ceiling bounds the rest.
+TimeoutStartSec=3h
+Nice=10

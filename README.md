@@ -649,7 +649,7 @@ $EDITOR ~/.config/argus/blocklist          # one case-insensitive regex per line
 python3 -m unittest discover -s tests -t .
 ```
 
-410 tests, no dependencies, roughly thirty seconds. They cover the transition
+419 tests, no dependencies, roughly thirty seconds. They cover the transition
 matrix exhaustively (every declared move legal, every undeclared one refused),
 both guards, link pairing and cycle detection, every query filter, audit
 completeness, concurrent writers against one database, and adapter parity.

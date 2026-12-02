@@ -1,0 +1,11 @@
+[Unit]
+Description=Ingest knowledge from the board before the daily digest
+
+[Timer]
+# Local time. Before the 07:55 digest, which reports this run.
+OnCalendar=*-*-* 07:15:00
+Persistent=true
+Unit=tam-ingest.service
+
+[Install]
+WantedBy=timers.target

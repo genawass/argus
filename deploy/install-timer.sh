@@ -17,7 +17,8 @@ mkdir -p "$UNIT_DIR"
 for unit in tam-api.service \
             tam-digest.service tam-digest.timer \
             tam-scan.service tam-scan.timer \
-            tam-backup.service tam-backup.timer; do
+            tam-backup.service tam-backup.timer \
+            tam-ingest.service tam-ingest.timer; do
     sed -e "s|__TAM_ROOT__|$ROOT|g" -e "s|__TAM_HOME__|${TAM_HOME:-$ROOT}|g" "$ROOT/deploy/$unit" > "$UNIT_DIR/$unit"
     echo "wrote $UNIT_DIR/$unit"
 done
@@ -27,7 +28,7 @@ systemctl --user daemon-reload
 # that wakes up mid-install should find the service, not a connection refused.
 systemctl --user enable --now tam-api.service
 systemctl --user restart tam-api.service
-for t in tam-digest.timer tam-scan.timer tam-backup.timer; do
+for t in tam-digest.timer tam-scan.timer tam-backup.timer tam-ingest.timer; do
     systemctl --user enable --now "$t"
 done
 

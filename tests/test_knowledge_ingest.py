@@ -1,5 +1,6 @@
 """tools/knowledge_ingest: the deterministic parts that decide what a model may claim."""
 
+import argparse
 import json
 import sys
 import unittest
@@ -399,3 +400,130 @@ class PublishTest(HttpMixin, TamTestCase):
         self.assertEqual(res["import"], 4)
         self.assertEqual(self.svc.list_findings(status=publish.ALL_STATUSES), [])
         self.assertFalse((self.W / "published.json").exists())
+
+
+import run as ki_run  # noqa: E402
+from tam import digest as digest_mod  # noqa: E402
+
+
+class SeedTest(unittest.TestCase):
+    """TAM-868: production starts from the published pilot, under today's label names."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        self.pilot, self.W = self.tmp / "pilot", self.tmp / "prod"
+        self.pilot.mkdir()
+        (self.pilot / "findings.json").write_text(json.dumps(
+            [rec("F1", "TAM-1", "a", "2026-08-01T00:00:00Z"),
+             dict(rec("F2", "TAM-2", "b", "2026-08-02T00:00:00Z"), entities=["navy", "yolo2e"])]))
+        (self.pilot / "calls.jsonl").write_text(
+            '{"step": "TAM-1#1", "cost_usd": 0.1}\n{"step": "TAM-2#1", "error": "boom"}\n')
+        self.vocab = self.tmp / "vocab.json"
+        self.vocab.write_text(json.dumps({"_c": "x", "data/": ["navy"], "model/": ["yolo2e"]}))
+
+    def test_refuses_an_unpublished_pilot(self):
+        with self.assertRaises(SystemExit):
+            ki_run.seed(self.W, self.pilot, self.vocab)
+
+    def test_renames_entities_and_marks_finished_steps(self):
+        (self.pilot / "published.json").write_text('{"ids": {"F1": 1, "F2": 2}, "links": []}')
+        ki_run.seed(self.W, self.pilot, self.vocab)
+        f = json.loads((self.W / "findings.json").read_text())
+        self.assertEqual([x["entities"] for x in f], [["data/navy"], ["data/navy", "model/yolo2e"]])
+        self.assertEqual(json.loads((self.W / "processed.json").read_text()), ["TAM-1#1"])
+        self.assertTrue((self.W / "published.json").exists())
+        with self.assertRaises(SystemExit):                 # never overwrite a live workdir
+            ki_run.seed(self.W, self.pilot, self.vocab)
+
+    def test_applies_the_links_the_pilot_was_published_with(self):
+        (self.pilot / "published.json").write_text('{"ids": {"F1": 1, "F2": 2}, "links": []}')
+        links = self.tmp / "links.json"
+        links.write_text(json.dumps({"links": [{"new": "F2", "old": "F1", "relation": "new_supersedes_old",
+                                                "valid": True, "step": "TAM-2#1"}]}))
+        ki_run.seed(self.W, self.pilot, self.vocab, links=[links])
+        f = {x["id"]: x["status"] for x in json.loads((self.W / "findings.json").read_text())}
+        self.assertEqual(f, {"F1": "superseded", "F2": "current"})
+
+    def test_due_steps_skip_processed_and_future(self):
+        self.W.mkdir()
+        (self.W / "order.json").write_text(json.dumps([
+            {"key": "TAM-1", "n": 1, "settled_at": "2026-08-01T00:00:00Z"},
+            {"key": "TAM-1", "n": 2, "settled_at": "2026-09-01T00:00:00Z"},
+            {"key": "TAM-3", "n": 1, "settled_at": "2026-12-31T00:00:00Z"}]))
+        (self.W / "processed.json").write_text('["TAM-1#1"]')
+        due, pending = ki_run.due_steps(self.W, "2026-12-02T00:00:00Z")
+        self.assertEqual((len(due), [f"{r['key']}#{r['n']}" for r in pending]), (2, ["TAM-1#2"]))
+
+    def test_claude_bin_takes_the_newest_extension(self):
+        for v in ("2.1.9", "2.1.334", "2.1.40"):
+            b = self.tmp / ".vscode" / "extensions" / f"anthropic.claude-code-{v}-linux-x64" / \
+                "resources" / "native-binary" / "claude"
+            b.parent.mkdir(parents=True)
+            b.write_text("#!/bin/sh\n")
+            b.chmod(0o755)
+        with mock.patch.dict(os.environ, {"HOME": str(self.tmp)}), \
+                mock.patch.object(Path, "home", return_value=self.tmp):
+            os.environ.pop("TAM_KI_CLAUDE_BIN", None)
+            self.assertIn("claude-code-2.1.334-", ki_run.claude_bin())
+
+
+class RunDryTest(HttpMixin, TamTestCase):
+    """A dry run snapshots every entity label and counts what is due, calling no model."""
+
+    def setUp(self):
+        super().setUp()
+        self.config.token_path.parent.mkdir(parents=True, exist_ok=True)
+        self.config.token_path.write_text("run-token\n")
+        self.start_api()
+        env = mock.patch.dict(os.environ, {"TAM_API_URL": self.base, "TAM_API_TOKEN": self.token})
+        env.start()
+        self.addCleanup(env.stop)
+        self.W = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.W, ignore_errors=True))
+
+    def test_counts_settled_entity_issues_only(self):
+        a = self.mk("Train", labels=["data/navy"]).key
+        self.svc.add_comment(a, "mAP50 0.81", author="agent")
+        self.advance_to(a, "done")
+        self.mk("Unlabelled", labels=["misc"])
+        b = self.mk("Open", labels=["model/yolo2e"]).key           # never settled, no comments
+        args = argparse.Namespace(dry_run=True, max_run_usd=5.0, quiet_hours=24.0,
+                                  model="m")
+        with mock.patch.object(ki_run, "now_iso", return_value="2099-01-01T00:00:00Z"):
+            r = ki_run.run(self.W, args, log=lambda *_: None)
+        self.assertIsNone(r["error"])
+        self.assertEqual((r["entities"], r["steps_due"], r["steps_pending"]), (2, 1, 1))
+        self.assertTrue((self.W / "issues" / f"{a}.json").exists())
+        self.assertTrue((self.W / "issues" / f"{b}.json").exists())
+
+
+class DigestIngestTest(TamTestCase):
+    def write(self, **report):
+        d = self.config.data_dir / "ingest"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "last_run.json").write_text(json.dumps(report))
+
+    def test_absent_report_renders_nothing(self):
+        self.assertIsNone(digest_mod.ingest_report(self.config, "2026-12-02T08:00:00Z"))
+        self.assertEqual(digest_mod.render_ingest(None), [])
+
+    def test_failed_and_stale_runs_are_flagged(self):
+        self.write(started_at="2026-12-02T05:15:00Z", finished_at="2026-12-02T05:20:00Z",
+                   steps_done=3, steps_pending=0, cost_usd=0.25, max_run_usd=5,
+                   findings_new={"current": 4, "rejected": 1}, published={"findings": 5, "links": 1},
+                   error="TAM-9#2: claude exited 1")
+        r = digest_mod.ingest_report(self.config, "2026-12-02T08:00:00Z")
+        self.assertFalse(r["stale"])
+        text = "\n".join(digest_mod.render_ingest(r))
+        self.assertIn("3 step(s), $0.25 of $5.00; 4 new finding(s), 1 rejected", text)
+        self.assertIn("FAILED: TAM-9#2", text)
+        self.assertTrue(digest_mod.ingest_report(self.config, "2026-12-04T08:00:00Z")["stale"])
+
+    def test_the_digest_carries_it(self):
+        self.write(started_at="2026-12-02T05:15:00Z", finished_at="2026-12-02T05:20:00Z",
+                   steps_done=0, cost_usd=0, max_run_usd=5, error="boom")
+        payload = digest_mod.build(self.svc)
+        self.assertEqual(payload["knowledge_ingest"]["error"], "boom")
+        self.assertIn("knowledge ingest failed", payload["summary"])
+        self.assertIn("## Knowledge ingest", digest_mod.render_markdown(payload))

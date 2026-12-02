@@ -45,6 +45,33 @@ V=~/knowledge-ingest-work/2026-12-01-sonnet55-v2-quiet24
 python3 publish.py $V --links $V/links_a.json $V/links_b.json --drop F106:F9 F105:F9
 ```
 
+## Production (TAM-868)
+
+`run.py` is the nightly job (`tam-ingest.timer`, 07:15, before the 07:55 digest). Each run
+lists the entity labels on the board (`model/`, `data/`, `hw/`, `tool/`, `sys/`), snapshots
+every issue carrying one, ingests the settle and quiet steps that are due and not yet in
+`processed.json` with the contradiction pass, publishes, and writes `last_run.json`. The
+digest's "Knowledge ingest" section reports it, and the summary line says if a run failed
+or none ran for 36 hours.
+
+- **Workdir:** `$TAM_HOME/data/ingest`, on local disk and never in git. It was seeded once
+  from the published pilot with `run.py --seed-from DIR --links ... --drop ...`.
+- **Cost ceiling:** `--max-run-usd` (default 5). The check runs before each step, so a run
+  can go one step over. Steps it doesn't reach wait for the next run.
+- **Failures:** a failed model call stops ingest. Steps finished before it are still
+  published, and the failed step is retried next run.
+- **Model and binary:** `claude-sonnet-5-5`, the model the pilot was gated on. The binary
+  is `TAM_KI_CLAUDE_BIN`, or else the newest Claude Code VS Code extension binary, found
+  again on every run because its path changes with each extension update.
+- **One run at a time:** a lock file makes a second run (for example a backfill started
+  by hand) exit instead of overlapping.
+
+```sh
+python3 run.py --dry-run               # what is due, no model calls
+python3 run.py --max-run-usd 70        # a supervised backfill
+deploy/install-timer.sh                # installs tam-ingest.timer with the others
+```
+
 ## How it simulates production
 
 - **One step per trigger event**, not per issue. Two triggers make a step:
