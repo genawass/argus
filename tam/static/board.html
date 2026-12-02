@@ -535,9 +535,10 @@ function renderKpis() {
   const targets = Object.values(BOARD.targets).flat();
   const met = targets.filter(t => t.met).length;
 
-  const attention = Object.entries(BOARD.watches).flatMap(([k, ws]) =>
-    ws.filter(w => ["failed", "stopped", "missing", "unreachable"].includes(w.state))
-      .map(w => ({ key: k, ...w })));
+  /* Jobs that stopped or failed in the last 24 hours on open issues, from the server
+     (the digest's rule). Counting every watch ever left in a bad state read 642. */
+  const att = BOARD.attention || { jobs: [], older: 0 };
+  const attention = att.jobs.map(w => ({ key: w.issue, ...w }));
 
   box.append(
     tile("Open", st.open, null,
@@ -550,8 +551,10 @@ function renderKpis() {
          targets.length ? `${targets.length - met} still short` : "no targets set",
          targets.length ? { pct: (met / targets.length) * 100 } : null),
     (() => {
+      const older = att.older ? `${att.older} older on open issues` : "";
       const t = tile("Needs attention", attention.length, null,
-                     attention.length ? "" : "all watched jobs healthy");
+                     attention.length ? (older ? "last 24h · " + older : "last 24h")
+                                      : "none stopped in 24h" + (older ? " · " + older : ""));
       if (attention.length) {
         const list = el("div", { className: "att" });
         for (const a of attention.slice(0, 3))

@@ -193,6 +193,20 @@ class TestHttp(HttpMixin, TamTestCase):
         self.config.token_path.write_text("test-token-abc123\n")
         self.start_api()
 
+    def test_board_attention_lists_recent_jobs_on_open_issues_only(self):
+        from tam.core import observe
+        open_, done = self.mk("Open run").key, self.mk("Closed run").key
+        for key, ref in ((open_, "recent"), (open_, "old"), (done, "gone")):
+            self.svc.add_watch(key, "process", ref)
+            w = next(x for x in self.svc.list_watches(key) if x["ref"] == ref)
+            observe.update_watch_state(self.svc, w["id"], "stopped")
+        self.svc.conn.execute("UPDATE watch SET created_at='2020-01-01T00:00:00Z' WHERE ref='old'")
+        self.advance_to(done, "done")
+        status, body = self.http("GET", "/api/board")
+        self.assertEqual(status, 200)
+        att = body["data"]["attention"]
+        self.assertEqual(([j["ref"] for j in att["jobs"]], att["older"]), (["recent"], 1))
+
     def test_health_needs_no_token(self):
         status, body = self.http("GET", "/health", token=None)
         self.assertEqual(status, 200)
