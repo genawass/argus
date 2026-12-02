@@ -1,5 +1,5 @@
 {
-  "_comment": "TAM-862 entity-label vocabulary: flat label -> prefixed entity label. Applied with `tam label rename OLD NEW` (see apply.py). Prefixes: model/ (architectures and model families), data/ (datasets, domains, sensors and imaging conditions), hw/ (hardware targets), tool/ (codebases and simulators), sys/ (programme codenames the user classified as entities, 2026-12-01).",
+  "_comment": "PLACEHOLDER codenames: the real mapping is entity_labels.local.json (git-ignored; the repo is public). TAM-862 entity-label vocabulary: flat label -> prefixed entity label. Applied with `tam label rename OLD NEW` (see apply.py). Prefixes: model/ (architectures and model families), data/ (datasets, domains, sensors and imaging conditions), hw/ (hardware targets), tool/ (codebases and simulators), sys/ (programme codenames the user classified as entities, 2026-12-01).",
   "model/": ["yolo2e", "rtdetrv4", "rfdetr", "yolov7", "dual-path"],
   "data/": ["navy", "army", "anti-uav", "visdrone", "turbulence", "swir", "thermal", "16bit", "agc"],
   "hw/": ["orin", "dla"],

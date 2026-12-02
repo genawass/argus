@@ -2,3 +2,6 @@ data/
 data.local-backup-*/
 __pycache__/
 *.pyc
+
+# Site-specific values kept out of git (the repo is public)
+*.local.json

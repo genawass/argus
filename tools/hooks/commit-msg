@@ -1,0 +1,10 @@
+#!/bin/sh
+# Same check as pre-commit, on the commit message.
+list="${ARGUS_BLOCKLIST:-$HOME/.config/argus/blocklist}"
+[ -r "$list" ] || exit 0
+pattern=$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$list" | paste -sd'|' -)
+[ -n "$pattern" ] || exit 0
+if grep -v '^#' "$1" | grep -q -i -E -- "$pattern"; then
+    echo "commit-msg: the message contains site-specific terms (blocklist: $list)" >&2
+    exit 1
+fi

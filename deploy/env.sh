@@ -34,3 +34,9 @@ if [ -r /mnt/datasets/tam/api_token ]; then
     TAM_API_TOKEN="$(cat /mnt/datasets/tam/api_token)"
     export TAM_API_TOKEN
 fi
+
+# Site-specific values (the Slurm web URL, trainer repo addresses) live next to
+# this file in site.env, not in git: the repo is public. docs/SLURM.md uses them.
+if [ -r /mnt/datasets/tam/site.env ]; then
+    . /mnt/datasets/tam/site.env
+fi

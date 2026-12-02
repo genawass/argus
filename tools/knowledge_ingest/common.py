@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -25,6 +26,20 @@ def get(path, params=None):
     with urllib.request.urlopen(req, timeout=60) as resp:
         body = json.load(resp)
     return body.get("data", body) if isinstance(body, dict) and "ok" in body else body
+
+
+def post(path, body):
+    url = os.environ["TAM_API_URL"].rstrip("/") + path
+    req = urllib.request.Request(url, method="POST", data=json.dumps(body).encode(),
+                                 headers={"Authorization": f"Bearer {os.environ['TAM_API_TOKEN']}",
+                                          "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            out = json.load(resp)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")[:500]
+        raise RuntimeError(f"POST {path} -> {exc.code}: {detail}") from None
+    return out.get("data", out) if isinstance(out, dict) and "ok" in out else out
 
 
 def require_env():
