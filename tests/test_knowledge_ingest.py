@@ -410,6 +410,28 @@ class PublishTest(HttpMixin, TamTestCase):
         self.assertEqual((by["F2"]["status"], by["F3"]["status"], by["F3"]["superseded_by"]),
                          ("rejected", "superseded", "F4"))
 
+    def test_findings_added_on_the_board_join_the_workdir_once(self):
+        records = self.run_records()
+        (self.W / "issues").mkdir()
+        for k in (self.k1, self.k2):
+            (self.W / "issues" / f"{k}.json").write_text(json.dumps({"key": k}))
+        self.run_publish(records)
+        ids = publish.read_json(self.W / "published.json")["ids"]
+        mine = self.svc.add_findings(self.k2, [{"kind": "result", "claim": "user correction",
+                                               "quote": "user correction", "entities": ["navy"],
+                                               "supersedes": [ids["F4"]]}])[0]
+        other = self.mk("Not in the snapshot", labels=["navy"]).key
+        self.svc.add_findings(other, [{"kind": "result", "claim": "elsewhere", "quote": "elsewhere",
+                                       "entities": ["navy"]}])
+        res = self.run_publish(records, adopt=True)
+        self.assertEqual((sorted(res["adopted"]), res["mismatches"]), (["F4", "F5"], []))
+        f5 = records[-1]
+        self.assertEqual((f5["claim"], f5["source"], f5["supersedes"], f5["checks"]["tam_id"]),
+                         ("user correction", self.k2, ["F4"], mine["id"]))
+        self.assertEqual(publish.read_json(self.W / "published.json")["ids"]["F5"], mine["id"])
+        res = self.run_publish(records, adopt=True)
+        self.assertEqual((res["import"], res["adopted"], len(records)), (0, [], 5))
+
     def test_first_publish_preserves_statuses_and_links(self):
         res = self.run_publish(self.run_records())
         self.assertEqual((res["import"], res["mismatches"]), (4, []))

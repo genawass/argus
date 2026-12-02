@@ -68,7 +68,11 @@ or none ran for 36 hours.
 - **Reviews flow back:** every run publishes, even with no steps due. A finding that a
   person superseded or rejected on the board after it was published is retired in
   `findings.json` too, so later steps stop seeing it as current (`publish.py --adopt-board`
-  does the same by hand). Any other difference is still reported as a mismatch.
+  does the same by hand). Any other difference is still reported as a mismatch. Findings a
+  person adds on the board directly, on an issue in the snapshot, are taken into
+  `findings.json` too (`checks.board_only`), mapped to their board id so they are never
+  published back. Later steps then see a correction like F524 instead of re-raising what it
+  corrected.
 - **Restatements:** an issue ingested twice (a quiet point, then its settle) is shown its own
   earlier findings, yet the model often re-records one with a detail more. A new finding
   whose distinctive tokens overlap an earlier current finding of the same issue at
