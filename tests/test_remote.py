@@ -98,6 +98,16 @@ class TestRemoteParity(RemoteTestCase):
         self.assertEqual((r["issues"], r["merged"]), (1, False))
         self.assertEqual(list(self.svc.get_issue(key).labels), ["data/navy"])
 
+    def test_issue_knowledge_matches_remotely(self):
+        """TAM-861: a remote `tam issue show` gets the same knowledge block."""
+        src = self.svc.create_issue(title="src", labels=["navy"]).key
+        reader = self.svc.create_issue(title="reader", labels=["navy"]).key
+        self.svc.add_findings(src, [{"kind": "result", "claim": "c", "quote": "q",
+                                     "entities": ["navy"]}])
+        for full in (False, True):
+            self.assertEqual(self.remote.issue_knowledge(reader, full=full),
+                             self.svc.issue_knowledge(reader, full=full))
+
     def test_workflow_config_is_fetched_from_the_server(self):
         self.assertEqual(self.remote.config.timezone, self.config.timezone)
         self.assertEqual(self.remote.config.wip_limit, self.config.wip_limit)
