@@ -59,11 +59,13 @@ def status_at(history, at):
 
 
 def quiet_events(issue, hours):
-    """Times an open issue's comments went quiet: `hours` after a comment with no follow-up.
+    """Times an issue's comments went quiet: `hours` after a comment with no follow-up.
 
     Scanner comments are not activity (TAM-850: they flap). A quiet point is skipped when
-    the issue settled inside the quiet window -- the settle step already covers those
-    comments -- or when it is settled at that moment.
+    the issue settled inside the quiet window: the settle step already covers those
+    comments. It is not skipped because the issue is settled at that moment: comments added
+    while an issue waits in review (or after it closed) would otherwise never be read. On
+    2026-12-02 that was 54 comments on 39 issues, among them corrections that had no finding.
     """
     history = issue.get("history") or []
     times = sorted(c["created_at"] for c in issue.get("comments") or []
@@ -74,7 +76,7 @@ def quiet_events(issue, hours):
         fire = _shift(t, hours)
         if i + 1 < len(times) and times[i + 1] <= fire:
             continue                                  # the burst continues
-        if any(t < s <= fire for s in settles) or status_at(history, fire) in SETTLED:
+        if any(t <= s <= fire for s in settles):
             continue
         out.append(fire)
     return out
@@ -85,8 +87,11 @@ def events_for(issue, hours):
     ev = [(at, "settle") for at in settle_events(issue.get("history") or [])]
     ev += [(at, "quiet") for at in quiet_events(issue, hours)] if hours > 0 else []
     ev.sort()
+    history = issue.get("history") or []
     return [{"key": issue["key"], "settled_at": at, "kind": kind, "entities": issue["entities"],
-             "n": n, "steps": len(ev)} for n, (at, kind) in enumerate(ev, 1)]
+             "n": n, "steps": len(ev),
+             **({"status": status_at(history, at)} if kind == "quiet" else {})}
+            for n, (at, kind) in enumerate(ev, 1)]
 
 
 def main():
@@ -130,9 +135,43 @@ def main():
     write_order(out, snap, args.quiet_hours)
 
 
+def renumber_processed(old_order, new_order, processed):
+    """Carry processed step ids over to a new numbering.
+
+    Steps are numbered per issue in time order (KEY#n), so a step that appears earlier than
+    existing ones (a rule change, an edited history) shifts the numbers after it. A step is
+    the same step if its issue and time match."""
+    def ident(order):
+        # Issue, time, kind and position among same-time steps: an issue moved to review and
+        # done in the same second has two settle steps at one timestamp.
+        seen, out = {}, {}
+        for r in sorted(order, key=lambda r: (r["key"], r["n"])):
+            base = (r["key"], r["settled_at"], r.get("kind"))
+            seen[base] = seen.get(base, 0) + 1
+            out[f"{r['key']}#{r['n']}"] = base + (seen[base],)
+        return out
+    when = ident(old_order)
+    new_id = {v: k for k, v in ident(new_order).items()}
+    out = set()
+    for sid in processed:
+        if sid in when:
+            if when[sid] in new_id:
+                out.add(new_id[when[sid]])
+        else:
+            out.add(sid)                                  # no record of it: keep as it was
+    return sorted(out)
+
+
 def write_order(out, issues, hours):
     order = [row for i in issues for row in events_for(i, hours)]
     order.sort(key=lambda r: (r["settled_at"], int(r["key"].split("-")[1])))
+    old = read_json(out / "order.json", [])
+    processed = read_json(out / "processed.json")
+    if old and processed is not None:
+        moved = renumber_processed(old, order, processed)
+        if moved != sorted(processed):
+            write_json(out / "processed.json", moved)
+            print(f"renumbered processed steps: {len(set(processed) - set(moved))} ids changed")
     write_json(out / "order.json", order)
     kinds = {k: sum(r["kind"] == k for r in order) for k in ("settle", "quiet")}
     keys = {r["key"] for r in order}

@@ -88,8 +88,12 @@ deploy/install-timer.sh                # installs tam-ingest.timer with the othe
   - **settle:** the issue reached review, done or cancelled, every time it did. A reopened
     issue is ingested again when it settles again, as production would do.
   - **quiet** (TAM-857): an issue's comments went quiet for `--quiet-hours` (default 24;
-    0 = settle-only) while it was still open. Scanner comments don't count as activity, and
-    a quiet point inside a settle's window is skipped. Without it, knowledge in issues
+    0 = settle-only). Scanner comments don't count as activity, and a quiet point inside a
+    settle's window is skipped. Since 2026-12-02 this also fires for an issue in review or
+    closed: comments added while an experiment waits for review held corrections that were
+    never read (54 comments on 39 issues). The prompt then says the issue is settled and asks
+    only for what the later comments add. Rebuilding the order carries `processed.json` over
+    to the new step numbers, matching steps by issue, time and kind. Without it, knowledge in issues
     that never close is invisible: TAM-139, frozen in backlog, held a trap re-hit by
     TAM-196. On the pilot, 24h adds 23 steps to the 86 settle steps and makes all 7
     rediscovery cases reachable in time.
