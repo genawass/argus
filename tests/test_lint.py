@@ -99,14 +99,19 @@ class FindingsLintTest(TamTestCase):
         hit = self.lint()["entity_behind"]
         self.assertEqual([(h["entity"], h["issues"]) for h in hit], [("navy", [b])])
 
-    def test_unconfirmed_counts_old_unverified_findings_only(self):
-        old = self.add(f("ancient"), observed=ago(180))
-        self.add(f("recent"), observed=ago(14))
-        verified = self.add(f("checked"), observed=ago(180))
-        self.svc.review_finding(verified["id"], "verified")
-        res = self.lint(weeks=12)
-        self.assertEqual([u["finding"] for u in res["unconfirmed"]], [old["id"]])
-        self.assertEqual(res["unconfirmed_total"], 1)
+    def test_unverified_shown_lists_what_open_issues_are_handed(self):
+        old = self.add(f("navy fact"))
+        checked = self.add(f("navy checked"))
+        self.svc.review_finding(checked["id"], "verified")
+        reader = self.mk("Open navy work", labels=["navy"]).key
+        closed = self.mk("Closed navy work", labels=["navy"]).key
+        self.advance_to(closed, "done")
+        res = lint.run(self.svc, as_of=AS_OF)["findings"]
+        self.assertEqual([(x["finding"], x["shown_on"]) for x in res["unverified_shown"]],
+                         [(old["id"], [reader])])
+        self.assertEqual(res["unverified_shown_total"], 1)
+        self.assertIn("1 unverified finding(s) shown on open issues; most shown: "
+                      f"F{old['id']} (1)", "\n".join(lint.render(lint.run(self.svc, as_of=AS_OF))))
 
     def test_disputed_pairs_wait_until_one_side_is_reviewed(self):
         x, y = self.add(f("a 0.5")), self.add(f("b 0.6"))

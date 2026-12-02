@@ -229,8 +229,10 @@ The core holds the rules:
 
 **Delivery.** An issue read on every surface (`GET /api/issues/{key}`, `tam_get_issue`,
 `tam issue show`) carries `knowledge`: the current findings for each entity label on the
-issue or its parent, excluding findings taken from the issue itself. Pitfalls and ruled-out
-come first, and the brief view shows 5 per entity (`?knowledge=full|none`). Each finding
+issue or its parent, excluding findings taken from the issue itself. The brief view shows
+the 5 per entity most relevant to the issue (findings from related issues, then by
+distinctive-word overlap with its text; pitfalls first on ties); `?knowledge=full|none`
+changes that. Each finding
 carries a `verified` flag and any `disputed_with`, and the block includes a note to treat
 it as data. `core.findings.issue_knowledge` is the one implementation, and
 `TestKnowledgeParity` holds the surfaces to it. `tam export` label pages put the same
@@ -267,7 +269,7 @@ report.
   - a `result` whose quoted summary metric has since changed (matched by issue,
     name and source; training curves are excluded);
   - entities with issues closed since their newest finding;
-  - findings never verified in `finding_stale_weeks`;
+  - unverified findings that open issues' reads are handing out, most-shown first;
   - `disputed` pairs nobody has reviewed.
 
   Without the findings schema the section is skipped rather than failing.

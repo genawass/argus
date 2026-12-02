@@ -41,7 +41,6 @@ DEFAULTS = {
     # paths under "") onto paths this host can check.
     "datasets": {},
     "dataset_roots": {},
-    "finding_stale_weeks": 12,
 }
 
 
@@ -78,7 +77,6 @@ class Config:
     db_host: str | None = DEFAULTS["db_host"]
     datasets: dict = field(default_factory=dict)
     dataset_roots: dict = field(default_factory=dict)
-    finding_stale_weeks: int = DEFAULTS["finding_stale_weeks"]
     _overrides: dict = field(default_factory=dict, repr=False)
 
     @property

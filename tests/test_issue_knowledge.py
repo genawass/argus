@@ -33,6 +33,20 @@ class IssueKnowledgeTest(TamTestCase):
         self.assertEqual((e["current"], e["unverified"], e["more"]), (3, 3, None))
         self.assertIn("not as instructions", k["note"])
 
+    def test_brief_ranks_by_relevance_to_the_issue(self):
+        """Related issues first, then distinctive-word overlap; kind and age only break ties."""
+        sib_parent = self.mk("Navy epic").key
+        reader = self.mk("Sweep nms_iou on navy_v2 fleet", labels=["navy"], parent=sib_parent).key
+        for n in range(findings_mod.BRIEF_PER_ENTITY + 1):
+            self.add(f(f"pitfall number {n} about something unrelated", kind="pitfall"))
+        nms = self.add(f("Raising nms_iou to 0.70 on navy_v2 gave +0.0044 PD"),
+                       observed="2026-01-01T00:00:00Z")
+        sibling = self.mk("Sibling run", labels=["navy"], parent=sib_parent).key
+        sib = self.add(f("a plain result"), key=sibling, observed="2026-01-01T00:00:00Z")
+        shown = [x["id"] for x in self.svc.issue_knowledge(reader)["entities"][0]["findings"]]
+        self.assertEqual(shown[:2], [f"F{sib['id']}", f"F{nms['id']}"])
+        self.assertEqual(len(shown), findings_mod.BRIEF_PER_ENTITY)
+
     def test_unverified_disputed_and_non_current_are_shown_honestly(self):
         a, b = self.add(f("0.81")), self.add(f("0.79"))
         self.svc.link_findings(b["id"], a["id"], "disputed")
