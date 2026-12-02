@@ -43,3 +43,46 @@ class DigestWipTest(TamTestCase):
 
         self.assertEqual(payload["wip"]["count"], self.config.wip_limit)
         self.assertFalse(payload["wip"]["over"])
+
+
+class DigestJobsTest(TamTestCase):
+    """Only jobs that ended since the last digest, on open issues, are listed (2026-12-02:
+    the digest had grown to "641 job(s) stopped", every bad watch ever recorded)."""
+
+    def watch(self, key, ref, state, scanned=True):
+        from tam.core import observe
+        self.svc.add_watch(key, "process", ref)
+        w = next(x for x in self.svc.list_watches(key) if x["ref"] == ref)
+        observe.update_watch_state(self.svc, w["id"], state)
+        if scanned:
+            self.svc.add_comment(key, f"[scan] process:{ref} changed running -> {state}",
+                                 author="scanner")
+        return w
+
+    def test_new_open_listed_old_counted_closed_dropped(self):
+        open_ = self.mk("Open")
+        closed = self.mk("Closed")
+        self.watch(open_.key, "old", "stopped")
+        self.svc.conn.execute("UPDATE comment SET created_at = '2020-01-01T00:00:00Z'")
+        self.svc.conn.execute("UPDATE watch SET created_at = '2020-01-01T00:00:00Z'")
+        self.watch(open_.key, "new", "failed")
+        self.watch(closed.key, "gone", "stopped")
+        self.advance_to(closed.key, "done")
+
+        new, older = digest._jobs_needing_attention(
+            self.svc, self.svc.list_watches(), "2021-01-01T00:00:00Z")
+
+        self.assertEqual([w["ref"] for w in new], ["new"])
+        self.assertTrue(new[0]["ended_at"] >= "2021")
+        self.assertEqual(older, 1)
+
+    def test_unscanned_watch_dates_from_creation_and_renders(self):
+        issue = self.mk("Open")
+        self.watch(issue.key, "already-dead", "missing", scanned=False)
+
+        payload = digest.build(self.svc)
+        text = digest.render_markdown(payload)
+
+        self.assertEqual(len(payload["watches_needing_attention"]), 1)
+        self.assertIn("1 job(s) stopped or failed", text)
+        self.assertIn("process:already-dead  ->  missing", text)

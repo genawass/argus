@@ -6,6 +6,7 @@ looked like this morning" never has a gap.
 """
 
 import json
+import re
 from datetime import date, datetime
 
 from .clock import parse_date, shift, today, utcnow
@@ -82,6 +83,43 @@ def render_ingest(r):
     return out
 
 
+_SCAN_CHANGE = re.compile(r"^\[scan\] (\S+) changed \S+ -> (\S+)")
+
+
+def _jobs_needing_attention(svc, watches, since):
+    """Watches that stopped, failed or went missing since `since`, on open issues.
+
+    A watch keeps its last state forever, so "every watch in a bad state" grows
+    without bound (641 by 2026-12-02, most on closed issues or ended weeks ago).
+    The digest reports what is new since the last one. When a watch entered its
+    state comes from the scanner's change comment; a job that had already ended
+    when it was first watched dates from the watch's creation. Returns
+    (new ones, with `ended_at`; count of older ones on open issues).
+    """
+    bad = [w for w in watches if (w["state"] or "") in providers.ATTENTION]
+    if not bad:
+        return [], 0
+    status = dict(svc.conn.execute("SELECT key, status FROM issue"))
+    bad = [w for w in bad if status.get(w["issue"]) not in ("done", "cancelled")]
+    entered = {}
+    rows = svc.conn.execute(
+        "SELECT i.key, c.body, c.created_at FROM comment c JOIN issue i ON i.id = c.issue_id"
+        " WHERE c.author = 'scanner' AND c.body LIKE '[scan] %' ORDER BY c.created_at")
+    for key, body, at in rows:
+        m = _SCAN_CHANGE.match(body)
+        if m:
+            entered[(key, m.group(1), m.group(2))] = at          # newest wins
+    new, older = [], 0
+    for w in bad:
+        at = entered.get((w["issue"], f"{w['provider']}:{w['ref']}", w["state"]), w["created_at"])
+        if at >= since:
+            new.append({**w, "ended_at": at})
+        else:
+            older += 1
+    new.sort(key=lambda w: w["ended_at"])
+    return new, older
+
+
 def _days_between(a, b):
     return (date.fromisoformat(a) - date.fromisoformat(b)).days
 
@@ -143,10 +181,11 @@ def build(svc, run_date=None):
     # currently running for it.
     targets = [t for t in svc.evaluate_targets() if t["status"] != "met"]
     watches = svc.list_watches()
-    attention = [w for w in watches if (w["state"] or "") in providers.ATTENTION]
 
     previous = previous_run(svc, run_date)
     since = previous["generated_at"] if previous else None
+    attention, ended_earlier = _jobs_needing_attention(
+        svc, watches, since or (shift(run_date, -1) + "T00:00:00Z"))
     closed_recently = _closed_since(svc, since or (run_date + "T00:00:00Z"))
     moves_back = _unexplained_moves(svc, since or (shift(run_date, -7) + "T00:00:00Z"))
     steering = _steering(svc)
@@ -191,6 +230,7 @@ def build(svc, run_date=None):
         "knowledge_ingest": ingest,
         "watches": watches,
         "watches_needing_attention": attention,
+        "watches_ended_earlier": ended_earlier,
         "deltas": _deltas(counts, previous),
         "previous_date": previous["date"] if previous else None,
     }
@@ -272,7 +312,7 @@ def _summary(payload):
         if s[key]:
             bits.append(f"{len(s[key])} {label}")
     if payload.get("watches_needing_attention"):
-        bits.append(f"{len(payload['watches_needing_attention'])} job(s) stopped")
+        bits.append(f"{len(payload['watches_needing_attention'])} job(s) stopped or failed")
     if payload.get("moves_back_unexplained"):
         bits.append(f"{len(payload['moves_back_unexplained'])} move(s) back without a reason")
     ki = payload.get("knowledge_ingest")
@@ -425,11 +465,16 @@ def render_markdown(payload):
         out.append("")
 
     attention = payload.get("watches_needing_attention") or []
-    if attention:
+    earlier = payload.get("watches_ended_earlier") or 0
+    if attention or earlier:
         out.append(f"## Jobs needing attention ({len(attention)})")
         out.append("")
         for w in attention:
-            out.append(f"  {w['issue']:<10} {w['provider']}:{w['ref']}  ->  {w['state']}")
+            out.append(f"  {w['issue']:<10} {w['provider']}:{w['ref']}  ->  {w['state']}"
+                       f"  ({(w.get('ended_at') or '')[:16].replace('T', ' ')})")
+        if earlier:
+            out.append(f"  {earlier} older ended job(s) on open issues, already reported "
+                       f"(`tam watch list` for all)")
         out.append("")
 
     unmet = payload.get("targets_unmet") or []
