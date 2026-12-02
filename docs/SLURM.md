@@ -45,11 +45,20 @@ parse defensively and expect it to change.
 
 ## Read logs from disk, not from the API
 
-`/nfs` is mounted on the workers from master-node01, and every job writes to it:
+`/nfs` is mounted on the workers from master-node01, and every job writes to it,
+named after the job's `job_name`:
 
 ```sh
-/nfs/slurm_logs/docker_job_<id>.out
-/nfs/slurm_logs/docker_job_<id>.err
+/nfs/slurm_logs/<job_name>_<id>.out
+/nfs/slurm_logs/<job_name>_<id>.err
+```
+
+An unnamed job is `docker_job_<id>`. A named one, which every job should be (see
+below), is for example `train-navy-v6-all-rfdetr-large-768x576-4c-<user>_39268.err`.
+You rarely need the name. The id is unique, so look it up by id:
+
+```sh
+ls /nfs/slurm_logs/*_39268.*
 ```
 
 Use those. `GET /api/job_output/<id>` returns the *complete* stdout and stderr in
@@ -61,8 +70,17 @@ stdout 11 KB, stderr 20 MB — the epoch lines, the per-class table and any libr
 warning all land in `.err`. Grep the wrong file and a healthy run looks silent.
 
 ```sh
-tail -c 20000 /nfs/slurm_logs/docker_job_38582.err | grep -aE "^ +[0-9]+/[0-9]+"
-grep -ac "CUDA out of memory\|Traceback" /nfs/slurm_logs/docker_job_38582.err
+tail -c 20000 /nfs/slurm_logs/*_38582.err | grep -aE "^ +[0-9]+/[0-9]+"
+grep -ac "CUDA out of memory\|Traceback" /nfs/slurm_logs/*_38582.err
+```
+
+**The launch command is traced in `.err`, not `.out`.** The job script runs
+under `set -x`, so after the `+ git clone ...` and `+ cd ...` lines, every
+command it ran appears in `.err` as a `+ python ...` line, with the arguments as
+they were expanded. To see exactly what a job ran, or to copy a working launch:
+
+```sh
+grep -a "^+ python" /nfs/slurm_logs/*_39268.err
 ```
 
 Pass `-a` to grep: the logs carry progress-bar control characters and grep will
@@ -197,7 +215,7 @@ The host path is **not** the container path. A job whose host dataset lives at
 in container paths, and check a recent job's log before guessing:
 
 ```sh
-grep -m1 -a "Namespace(" /nfs/slurm_logs/docker_job_<recent>.err
+grep -m1 -a "Namespace(" /nfs/slurm_logs/*_<recent id>.err
 ```
 
 ### The clone is from git, not from your working tree
@@ -246,7 +264,7 @@ inside it was killed*, so without the pattern an aborted run reads as success.
 Check the form's node dropdown for `(down*)` before setting `worker_node`.
 
 **Name your job.** `docker_job` × 20 in the history is unreadable. The name is
-free and permanent.
+free, permanent, and it names the log files.
 
 **Cancel through the API, and say why on the issue.** `POST /api/cancel/<id>`
 kills it; a comment saying what you saw is what stops the next person repeating it.
