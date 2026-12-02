@@ -3,7 +3,7 @@
 The system as built. [`SPEC.md`](../SPEC.md) is the original pre-build spec and
 is kept for the record; where the two disagree, this file is correct.
 
-At a glance: 12,992 lines of Python in `tam/` and `tests/`, 404 tests, no third-party
+At a glance: 13,100 lines of Python in `tam/` and `tests/`, 410 tests, no third-party
 dependencies. 15 application tables, 50 HTTP endpoints, 24 MCP tools, 6 watch providers,
 3 metric parsers, 3 systemd timers.
 

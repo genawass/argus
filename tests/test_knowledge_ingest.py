@@ -1,5 +1,6 @@
 """tools/knowledge_ingest: the deterministic parts that decide what a model may claim."""
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -291,3 +292,110 @@ class NumbersTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import os  # noqa: E402
+import tempfile  # noqa: E402
+from unittest import mock  # noqa: E402
+
+import publish  # noqa: E402
+
+from .base import TamTestCase  # noqa: E402
+from .test_adapters import HttpMixin  # noqa: E402
+
+
+def rec(fid, source, claim, settled, status="current", **kw):
+    return {"id": fid, "source": source, "entities": ["navy"], "kind": "result", "claim": claim,
+            "quote": claim, "settled_at": settled, "status": status, **kw}
+
+
+class LoadLinksTest(unittest.TestCase):
+    def test_dedupes_drops_skips_invalid_and_orders_by_step(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = Path(d, "a.json"), Path(d, "b.json")
+            a.write_text(json.dumps({"links": [
+                {"new": "F5", "old": "F1", "relation": "disputed", "valid": True, "step": "TAM-9#1"},
+                {"new": "F3", "old": "F1", "relation": "new_supersedes_old", "valid": True, "step": "TAM-7#1"},
+                {"new": "F4", "old": "F2", "relation": "old_supersedes_new", "valid": True, "step": "TAM-7#1"},
+                {"new": "F6", "old": "F2", "relation": "disputed", "valid": False, "step": "TAM-7#1"}]}))
+            b.write_text(json.dumps({"links": [
+                {"new": "F3", "old": "F1", "relation": "new_supersedes_old", "valid": True, "step": "TAM-7#1"}]}))
+            order = [{"key": "TAM-7", "n": 1}, {"key": "TAM-9", "n": 1}]
+            got = publish.load_links([a, b], ["F4:F2"], order)
+        self.assertEqual([(l["new"], l["old"]) for l in got], [("F3", "F1"), ("F5", "F1")])
+
+
+class PublishTest(HttpMixin, TamTestCase):
+    """TAM-866: an ingest run reaches the board, and re-running it changes nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self.config.token_path.parent.mkdir(parents=True, exist_ok=True)
+        self.config.token_path.write_text("publish-token\n")
+        self.start_api()
+        env = mock.patch.dict(os.environ, {"TAM_API_URL": self.base, "TAM_API_TOKEN": self.token})
+        env.start()
+        self.addCleanup(env.stop)
+        self.k1 = self.mk("Train navy", labels=["navy"]).key
+        self.k2 = self.mk("Retrain navy", labels=["navy"]).key
+        self.W = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.W, ignore_errors=True))
+        self.log = []
+
+    def run_publish(self, records, **kw):
+        return publish.publish(self.W, records, publish.Api(), "test-model run", log=self.log.append, **kw)
+
+    def board(self):
+        return {f["claim"]: f["status"] for f in self.svc.list_findings(status=publish.ALL_STATUSES)}
+
+    def run_records(self):
+        F = [rec("F1", self.k1, "mAP50 0.81", "2026-08-01T00:00:00Z"),
+             rec("F2", self.k1, "lr 0.01 diverges", "2026-08-01T00:00:00Z"),
+             rec("F3", self.k2, "mAP50 0.86", "2026-08-10T00:00:00Z", supersedes=["F1"]),
+             rec("F4", self.k2, "lr 0.01 is fine with warmup", "2026-08-10T00:00:00Z")]
+        F[0]["status"] = "superseded"
+        records, n = publish.prepare(F, [{"new": "F4", "old": "F2", "relation": "disputed"}])
+        self.assertEqual(n, 1)
+        return records
+
+    def test_first_publish_preserves_statuses_and_links(self):
+        res = self.run_publish(self.run_records())
+        self.assertEqual((res["import"], res["mismatches"]), (4, []))
+        self.assertEqual(self.board(), {"mAP50 0.81": "superseded", "lr 0.01 diverges": "current",
+                                        "mAP50 0.86": "current", "lr 0.01 is fine with warmup": "current"})
+        f4 = self.svc.get_finding(publish.read_json(self.W / "published.json")["ids"]["F4"])
+        self.assertTrue(f4["disputed_with"])
+        self.assertEqual(f4["generated_by"], "test-model run")
+
+    def test_rerun_sends_nothing(self):
+        records = self.run_records()
+        self.run_publish(records)
+        res = self.run_publish(records)
+        self.assertEqual((res["import"], res["links"], res["mismatches"]), (0, 0, []))
+        self.assertEqual(len(self.svc.list_findings(status=publish.ALL_STATUSES)), 4)
+
+    def test_later_findings_link_to_earlier_publishes(self):
+        records = self.run_records()
+        self.run_publish(records)
+        records.append(rec("F5", self.k2, "mAP50 0.88", "2026-08-20T00:00:00Z", supersedes=["F3"]))
+        records[2]["status"] = "superseded"
+        res = self.run_publish(records)
+        self.assertEqual((res["import"], res["links"], res["mismatches"]), (1, 1, []))
+        self.assertEqual(self.board()["mAP50 0.86"], "superseded")
+        self.assertEqual(self.run_publish(records)["links"], 0)
+
+    def test_refuses_a_board_that_already_has_the_run_unless_forced(self):
+        records = self.run_records()
+        self.run_publish(records)
+        (self.W / "published.json").unlink()
+        with self.assertRaises(SystemExit):
+            self.run_publish(records)
+        self.assertEqual(len(self.svc.list_findings(status=publish.ALL_STATUSES)), 4)
+        self.run_publish(records, force=True)
+        self.assertEqual(len(self.svc.list_findings(status=publish.ALL_STATUSES)), 8)
+
+    def test_dry_run_sends_nothing(self):
+        res = self.run_publish(self.run_records(), dry_run=True)
+        self.assertEqual(res["import"], 4)
+        self.assertEqual(self.svc.list_findings(status=publish.ALL_STATUSES), [])
+        self.assertFalse((self.W / "published.json").exists())

@@ -18,6 +18,31 @@ python3 ingest.py $W --backend claude-cli --model <model> --until ...    # the p
 python3 render.py $W                                         # pages/<entity>.md
 python3 gate.py   $W sample                                  # precision sample -> review.md
 python3 gate.py   $W summary                                 # all four gate numbers
+python3 publish.py $W --dry-run                              # what would reach the board
+python3 publish.py $W                                        # findings -> TAM (TAM-866)
+```
+
+## Publishing to the board (TAM-866)
+
+`publish.py` sends a run's `findings.json` to TAM over the API, keeping statuses and the
+`supersedes` / `disputed` links. Once it's there, issue reads, `tam export` and the
+knowledge lint can see the findings. Re-running it is safe:
+
+- `published.json` in the workdir maps each ingest id to its TAM id and records the links
+  already sent. A re-run sends only new findings and new links. Links that reach a finding
+  published earlier go through `POST /api/findings/{id}/links`.
+- With no `published.json`, it refuses to publish if the board already holds findings from
+  any of the run's issues (`--force` overrides).
+- Afterwards it reads every finding back and reports any status that differs from the run.
+
+Contradiction-pass links from a replay (`contradict.py --replay`) are applied with
+`--links`, and links judged wrong by hand are left out with `--drop NEW:OLD`. On
+2026-12-02 the pilot was published this way, from the v2 run with both replays' links minus
+the two wrong ones from TAM-858:
+
+```sh
+V=~/knowledge-ingest-work/2026-12-01-sonnet55-v2-quiet24
+python3 publish.py $V --links $V/links_a.json $V/links_b.json --drop F106:F9 F105:F9
 ```
 
 ## How it simulates production
