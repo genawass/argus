@@ -568,6 +568,7 @@ move ownership permanently, stop the API on the old host, copy the file, and set
 | `/mnt/datasets/tam/env.sh` | `TAM_API_URL` + `TAM_API_TOKEN` for clients (from [`deploy/env.sh`](deploy/env.sh)) |
 | `/mnt/datasets/tam/AGENTS.md` | secret-free API discovery bootstrap (from [`deploy/AGENTS.md`](deploy/AGENTS.md)) |
 | `/mnt/datasets/tam/api_token` | the token clients read; rotate here |
+| `/mnt/datasets/tam/site.env` | site values kept out of git (`SLURM_WEB`, trainer repo addresses); sourced by `env.sh` |
 | `/mnt/datasets/tam/backups` | off-host snapshots, nightly |
 
 That is everything on shared storage: a bootstrap, an address, a token, and
@@ -627,6 +628,20 @@ The knowledge lint reads three more keys, all optional:
 `TAM_HOME` (or `--home`) overrides the install root; `--db` overrides just the
 database file. Pointing `--db` elsewhere on its own still resolves digests and
 the API token against the original root — use `--home` to move everything.
+
+## Site-specific values stay out of git
+
+This repo is public. Values that identify the site (hosts, the Slurm web URL,
+repo addresses, programme codenames) live in git-ignored files instead:
+`/mnt/datasets/tam/site.env` for the environment, and `*.local.json` beside the
+tools that need them (`tools/vocabulary/entity_labels.local.json`,
+`tools/session_analysis/terms.local.json`). A commit guard refuses staged
+changes and messages that match a term list kept outside the repo:
+
+```sh
+git config core.hooksPath tools/hooks      # once per clone
+$EDITOR ~/.config/argus/blocklist          # one case-insensitive regex per line
+```
 
 ## Tests
 

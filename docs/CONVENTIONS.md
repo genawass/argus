@@ -179,8 +179,8 @@ An issue without one teaches the board nothing reusable.
 | `model/` | architectures and model families | `model/yolo2e`, `model/rfdetr` |
 | `data/` | datasets, domains, sensors, imaging conditions | `data/navy`, `data/thermal` |
 | `hw/` | hardware targets | `hw/orin`, `hw/dla` |
-| `tool/` | codebases and simulators | `tool/dettrainer`, `tool/simtool` |
-| `sys/` | programme codenames | `sys/prog-c`, `sys/prog-e` |
+| `tool/` | codebases and simulators | see `GET /api/labels` |
+| `sys/` | programme codenames | see `GET /api/labels` |
 
 - Tag every issue with each entity it touches, not only the main one. A run of
   YOLO2E on navy data gets both `model/yolo2e` and `data/navy`. A subtask
@@ -190,7 +190,9 @@ An issue without one teaches the board nothing reusable.
 - A new entity gets a prefixed label from the start. Fix a vocabulary mistake
   with `tam label rename OLD NEW`, which renames the label on every issue and
   every finding at once, never by relabelling issues one by one. The current
-  mapping lives in `tools/vocabulary/entity_labels.json`.
+  mapping lives in `tools/vocabulary/entity_labels.local.json`, kept out of
+  git because the repo is public; `entity_labels.json` is the same shape with
+  placeholders for the codenames.
 
 ---
 

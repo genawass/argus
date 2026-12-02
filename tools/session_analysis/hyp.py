@@ -2,6 +2,7 @@
 """Permutation tests of scope / work-type / agent-family hypotheses on the share of
 real non-convergence. Exploratory: uncorrected p-values, small n."""
 import json,sys,re,glob,random,collections as C
+from pathlib import Path
 S=sys.argv[1]; random.seed(11)
 d=json.load(open(f"{S}/issues_full.json")); d=d.get("data",d); d=d.get("issues",d) if isinstance(d,dict) else d
 I={i["key"]:i for i in d}
@@ -42,13 +43,19 @@ show("title >100 chars",lambda k:len(I[k]["title"])>100)
 show("title lists several things (',' or '+')",lambda k:len(re.findall(r"[,+]|\band\b",I[k]["title"]))>=3)
 print("  most follow-ups among real:",sorted(((len(refs[k]),k) for k in real),reverse=True)[:5])
 
+# Site codenames that mark a work type (e.g. the data platform, the simulator) are
+# kept out of git: put {"data": [...], "simulator": [...]} in terms.local.json.
+_site = Path(__file__).with_name("terms.local.json")
+SITE = {k: set(v) for k, v in (json.loads(_site.read_text()) if _site.exists() else {}).items()}
+SITE.setdefault("data", set()); SITE.setdefault("simulator", set())
+
 def wtype(k):
     t=I[k]["title"].lower(); lb=set(I[k].get("labels") or [])
     if re.search(r"\b(eval|benchmark|compare|validate|probe|gate|check|test)\b",t) or lb&{"evaluation","benchmark","validation"}: return "evaluation/benchmark"
     if re.search(r"\b(train|fine-tune|finetune|retrain|run)\b",t) or lb&{"training","experiment"}: return "training/experiment"
-    if re.search(r"dataset|label|relabel|annotat|prog-b|enrich|pseudo-gt|curat|download|data",t) or lb&{"data","dataset","prog-b","label-quality","data-platform"}: return "data/labels"
+    if re.search(r"dataset|label|relabel|annotat|enrich|pseudo-gt|curat|download|data",t) or any(x in t for x in SITE["data"]) or lb&({"data","dataset","label-quality","data-platform"}|SITE["data"]): return "data/labels"
     if re.search(r"tensorrt|trt|ptq|int8|quant|orin|export|onnx|docker|slurm|migrat|deploy",t) or lb&{"tensorrt","migration","deploy"}: return "export/infra"
-    if re.search(r"simtool|simulat|unreal|ue5|stream",t) or lb&{"simtool","simulator"}: return "simulator/simtool"
+    if re.search(r"simulat|unreal|ue5|stream",t) or any(x in t for x in SITE["simulator"]) or lb&({"simulator"}|SITE["simulator"]): return "simulator"
     return "other(impl/spec/docs)"
 def fam(k):
     a=T[k]["top_actor"] or ""

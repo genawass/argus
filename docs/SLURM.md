@@ -15,8 +15,11 @@ from a worker). It is an HTML UI with a thin JSON surface bolted on. There is
 **no authentication and no CSRF token**: a single POST launches a real job on real
 hardware. Treat every POST to `/docker_submit` as spending GPU-days.
 
+`SLURM_WEB` holds its address. It is set by `source /mnt/datasets/tam/env.sh`,
+from `site.env` beside it, which is kept out of git:
+
 ```sh
-SLURM_WEB="http://198.51.100.10:8082"
+echo "$SLURM_WEB"        # empty? source /mnt/datasets/tam/env.sh
 ```
 
 ---
@@ -88,7 +91,7 @@ Form-encoded POST to `/docker_submit`. Fields, with the defaults the form ships:
 | `cache_dataset` | *(unchecked)* | copies the dataset to node-local disk first |
 | `dataset_source` | a VisDrone path | the tree to cache |
 | `use_github` | *(unchecked)* | clone a repo into the container |
-| `github_repo` | `git@git.example.com:example-org/general_trainer.git` | |
+| `github_repo` | `$GENERAL_TRAINER_REPO` | trainer repos: `$GENERAL_TRAINER_REPO`, `$TRAINER_REPO` (from env.sh) |
 | `github_branch` | `main` | **the branch is what actually runs — push first** |
 | `cli_command` | a cityscapes example | the command run inside the container |
 | `extra_repo_url[]`, `extra_repo_dest[]` | — | repeatable pairs |
@@ -127,7 +130,7 @@ curl -s -o /dev/null -w "%{http_code} -> %{redirect_url}\n" \
   --data-urlencode "cache_dataset=on" \
   --data-urlencode "dataset_source=/mnt/datasets/data/detection/<dataset>" \
   --data-urlencode "use_github=on" \
-  --data-urlencode "github_repo=git@git.example.com:example-org/DetTrainer.git" \
+  --data-urlencode "github_repo=$TRAINER_REPO" \
   --data-urlencode "github_branch=<your-branch>" \
   --data-urlencode "cli_command=$CMD"
 ```

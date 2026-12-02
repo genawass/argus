@@ -76,9 +76,9 @@ Filter by whatever scopes you: `labels`, `parent`, `priority`, `assignee`.
 
 **Label the entities you touch.** When you create an issue, give it one
 prefixed label for each thing it is about: `model/` (e.g. `model/yolo2e`),
-`data/` (`data/navy`), `hw/` (`hw/orin`), `tool/` (`tool/dettrainer`), `sys/`
-(`sys/prog-c`). Findings are filed and delivered by these labels, so an
-unlabelled issue neither receives nor contributes knowledge. Check
+`data/` (`data/navy`), `hw/` (`hw/orin`), `tool/` (a codebase or simulator),
+`sys/` (a programme codename). Findings are filed and delivered by these
+labels, so an unlabelled issue neither receives nor contributes knowledge. Check
 `GET /api/labels` and reuse an existing name rather than inventing a spelling.
 `GET /api/issues?priority=p0,p1` is the general "what matters" query.
 
