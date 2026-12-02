@@ -216,8 +216,11 @@ def _link(ctx, from_id, to_id, relation, reason, actor, now):
     if not shared:
         raise ValidationError("linked findings must share an entity", field="to")
     if relation == "supersedes":
-        if a["status"] != "current" or b["status"] != "current":
-            raise ValidationError("supersedes links two current findings", field="to")
+        # The new side may itself be superseded already: ingest publishes a batch, then
+        # links its findings to ones published earlier, by which time A -> old may sit
+        # behind a later B -> A. The chain is still right, so only the old side must be current.
+        if b["status"] != "current":
+            raise ValidationError("supersedes needs a current finding to replace", field="to")
     exists = ctx.conn.execute("SELECT 1 FROM finding_link WHERE from_id=? AND to_id=? AND relation=?",
                               (a["id"], b["id"], relation)).fetchone()
     if exists:

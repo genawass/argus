@@ -75,6 +75,21 @@ class FindingsTest(TamTestCase):
         with self.assertRaises(ValidationError):
             self.svc.link_findings(d["id"], d["id"], "disputed")
 
+    def test_a_superseded_finding_can_still_supersede_an_older_one(self):
+        """Ingest links a batch to earlier publishes after importing it, so A -> old can
+        arrive after B -> A. The chain stands; the old side is what must be current."""
+        old = self.add()
+        a = self.add(key=self.b, claim="a", quote="a")
+        b = self.add(key=self.b, claim="b", quote="b")
+        self.svc.link_findings(b["id"], a["id"], "supersedes")
+        self.svc.link_findings(a["id"], old["id"], "supersedes")
+        self.assertEqual(self.svc.get_finding(old["id"])["superseded_by"], a["id"])
+        self.svc.review_finding(b["id"], "rejected")
+        rej = self.add(key=self.b, claim="r", quote="r")
+        self.svc.review_finding(rej["id"], "rejected")
+        with self.assertRaises(ValidationError):
+            self.svc.link_findings(rej["id"], self.add(claim="n", quote="n")["id"], "supersedes")
+
     def test_disputed_keeps_both_current_and_is_symmetric(self):
         x, y = self.add(), self.add(key=self.b, claim="y", quote="y")
         self.svc.link_findings(y["id"], x["id"], "disputed", reason="different checkpoints")
