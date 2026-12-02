@@ -37,7 +37,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from common import KINDS, SCANNER, norm, numbers_in, read_json, write_json  # noqa: E402
+from common import KINDS, SCANNER, SETTLED, norm, numbers_in, read_json, write_json  # noqa: E402
 
 KINDS_ALL = KINDS + ("pitfall",)
 MAX_ISSUE_CHARS = 60000
@@ -191,7 +191,13 @@ def build_prompt(issue, findings, row, issues=None, limit=0):
     n = row.get("n", row.get("settle_n", 1))
     again = (" This issue was ingested before: findings already taken from it are in "
              "<findings>; add only what is new or changed." if n > 1 else "")
-    if row.get("kind") == "quiet":
+    if row.get("kind") == "quiet" and row.get("status") in SETTLED:
+        # Comments added after the issue settled: in review awaiting a decision, or closed.
+        again += (f" The issue is {row['status'].upper()}, and comments were added after it "
+                  "settled. Record only what those later comments establish that the findings "
+                  "already taken from it do not -- corrections, re-measurements, diagnoses, "
+                  "traps actually hit -- not plans, open questions or provisional guesses.")
+    elif row.get("kind") == "quiet":
         # TAM-857: a quiet-period step on an issue that has not settled.
         again += (" The issue is still OPEN: its comments went quiet, but the work is not "
                   "closed. Record only what its comments have established -- measured "

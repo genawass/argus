@@ -167,9 +167,23 @@ class QuietEventsTest(unittest.TestCase):
         i = self.issue([c("2026-08-01T10:00:00Z")], moves=[("2026-08-01T12:00:00Z", "done")])
         self.assertEqual(fetch.quiet_events(i, 24), [])
 
-    def test_skipped_when_settled_at_that_moment(self):
+    def test_comments_after_the_issue_settled_still_fire(self):
+        """Comments added while an issue waits in review were never read (54 on 2026-12-02)."""
         i = self.issue([c("2026-08-05T10:00:00Z")], moves=[("2026-08-01T12:00:00Z", "review")])
-        self.assertEqual(fetch.quiet_events(i, 24), [])
+        self.assertEqual(fetch.quiet_events(i, 24), ["2026-08-06T10:00:00Z"])
+        rows = fetch.events_for(i, 24)
+        self.assertEqual([(r["kind"], r.get("status")) for r in rows], [("settle", None), ("quiet", "review")])
+
+    def test_processed_ids_follow_their_step_when_numbering_shifts(self):
+        old = [{"key": "TAM-5", "n": 1, "settled_at": "a1"}, {"key": "TAM-5", "n": 2, "settled_at": "a3"}]
+        new = [{"key": "TAM-5", "n": 1, "settled_at": "a1"}, {"key": "TAM-5", "n": 2, "settled_at": "a2"},
+               {"key": "TAM-5", "n": 3, "settled_at": "a3"}]
+        self.assertEqual(fetch.renumber_processed(old, new, ["TAM-5#1", "TAM-5#2", "TAM-9#1"]),
+                         ["TAM-5#1", "TAM-5#3", "TAM-9#1"])
+        twin = [{"key": "TAM-7", "n": 1, "settled_at": "b", "kind": "settle"},
+                {"key": "TAM-7", "n": 2, "settled_at": "b", "kind": "settle"}]
+        self.assertEqual(fetch.renumber_processed(twin, twin, ["TAM-7#1", "TAM-7#2"]),
+                         ["TAM-7#1", "TAM-7#2"])            # review and done in one second
 
     def test_zero_hours_is_settle_only(self):
         i = self.issue([c("2026-08-01T10:00:00Z")], moves=[("2026-08-03T00:00:00Z", "done")])
@@ -186,6 +200,9 @@ class QuietEventsTest(unittest.TestCase):
         row = {"settled_at": CUT, "kind": "quiet", "n": 1, "steps": 1}
         self.assertIn("still OPEN", ingest.build_prompt(i, [], row))
         self.assertNotIn("still OPEN", ingest.build_prompt(i, [], dict(row, kind="settle")))
+        late = ingest.build_prompt(i, [], dict(row, status="review"))
+        self.assertNotIn("still OPEN", late)
+        self.assertIn("is REVIEW, and comments were added after it settled", late)
 
 
 import contradict  # noqa: E402
