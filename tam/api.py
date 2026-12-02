@@ -16,6 +16,7 @@ import hmac
 import json
 import re
 import sys
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -24,7 +25,7 @@ from pathlib import Path
 from . import __version__
 from . import config as config_mod
 from . import digest as digest_mod
-from .clock import expand_date, today
+from .clock import expand_date, today, utcnow
 from .core import Service, allowed_from
 from .core.findings import knowledge_mode
 from .core.query import filter_from_params
@@ -434,7 +435,16 @@ def h_board(svc, m, params, body):
                 series[key] = spark
 
     watches = {}
-    for w in svc.list_watches():
+    all_watches = svc.list_watches()
+    # Jobs that stopped or failed in the last 24 hours on open issues; older ones only as a
+    # count. Every watch keeps its last state forever, so counting all bad ones read 642.
+    since = (datetime.strptime(utcnow(), "%Y-%m-%dT%H:%M:%SZ")
+             - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    recent, older = digest_mod._jobs_needing_attention(svc, all_watches, since)
+    attention = {"since": since, "older": older,
+                 "jobs": [{"issue": w["issue"], "provider": w["provider"], "ref": w["ref"],
+                           "state": w["state"], "ended_at": w["ended_at"]} for w in recent]}
+    for w in all_watches:
         watches.setdefault(w["issue"], []).append(
             {"provider": w["provider"], "ref": w["ref"], "state": w["state"],
              "native_state": w["native_state"], "last_seen": w["last_seen"]})
@@ -446,7 +456,7 @@ def h_board(svc, m, params, body):
     return 200, {
         "issues": [i.to_dict() for i in issues],
         "metrics": latest, "series": series,
-        "watches": watches, "targets": targets,
+        "watches": watches, "targets": targets, "attention": attention,
         "workflow": svc.workflow(),
         "stats": svc.stats(),
         # The board renders the queue as a lane hint. It comes from the same
