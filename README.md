@@ -79,6 +79,7 @@ tam issue move   KEY STATUS [--reason R] [--force]
 tam issue delete KEY --yes
 
 tam comment add KEY -m "..."          tam label add|rm KEY LABEL...
+tam label rename OLD NEW              # board-wide, merges into an existing label
 tam link add KEY --blocks|--blocked-by|--relates-to|--duplicates KEY2
 tam digest [--write]                  tam review [--done "notes"]
 tam stats                             tam nudge         tam config show
@@ -615,7 +616,7 @@ the API token against the original root — use `--home` to move everything.
 python3 -m unittest discover -s tests -t .
 ```
 
-260 tests, no dependencies, roughly twenty-five seconds. They cover the transition
+360 tests, no dependencies, roughly thirty seconds. They cover the transition
 matrix exhaustively (every declared move legal, every undeclared one refused),
 both guards, link pairing and cycle detection, every query filter, audit
 completeness, concurrent writers against one database, and adapter parity.

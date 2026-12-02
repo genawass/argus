@@ -167,6 +167,31 @@ each issue took, from session transcripts, as the `human_prompts` metric. The
 digest lists open leaf issues at five or more under "Most steered open issues".
 Read it as "worth a look": a session steering several issues counts for each.
 
+### Label the entities an issue touches
+
+Findings (`tam/core/findings.py`) are filed under **entity labels**: a prefixed
+label naming a thing that knowledge accumulates about. Ingest, the knowledge
+lint and the `knowledge` block on every issue read all key on these labels.
+An issue without one teaches the board nothing reusable.
+
+| prefix | for | examples |
+|---|---|---|
+| `model/` | architectures and model families | `model/yolo2e`, `model/rfdetr` |
+| `data/` | datasets, domains, sensors, imaging conditions | `data/navy`, `data/thermal` |
+| `hw/` | hardware targets | `hw/orin`, `hw/dla` |
+| `tool/` | codebases and simulators | `tool/dettrainer`, `tool/simtool` |
+| `sys/` | programme codenames | `sys/prog-c`, `sys/prog-e` |
+
+- Tag every issue with each entity it touches, not only the main one. A run of
+  YOLO2E on navy data gets both `model/yolo2e` and `data/navy`. A subtask
+  inherits its parent's labels for this purpose, so tag the parent.
+- Workflow labels (`story`, `experiment`, `epic-1`, `ws/...`, `result/negative`)
+  stay as they are. They describe the work, not the thing.
+- A new entity gets a prefixed label from the start. Fix a vocabulary mistake
+  with `tam label rename OLD NEW`, which renames the label on every issue and
+  every finding at once, never by relabelling issues one by one. The current
+  mapping lives in `tools/vocabulary/entity_labels.json`.
+
 ---
 
 ## 7. Quick reference
@@ -178,3 +203,4 @@ Read it as "worth a look": a session steering several issues counts for each.
 - If you cannot say what closes an issue, it is not ready to be `in_progress`.
 - Waiting on a human → `review` or `blocked`. Moving backward → give a reason.
 - Sound run, hypothesis failed → close it, label `result/negative`.
+- Tag the entities it touches: `model/`, `data/`, `hw/`, `tool/`, `sys/`.

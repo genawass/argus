@@ -325,6 +325,48 @@ def list_labels(ctx):
     return [{"name": r["name"], "count": r["n"]} for r in rows]
 
 
+def rename_label(ctx, old, new, actor=None):
+    """Rename a label on every issue that carries it, in one transaction (TAM-862).
+
+    Renaming into an existing label merges the two. Findings about the old name
+    (finding_entity) follow it, so knowledge stays attached to its entity.
+    Issues' updated_at is left alone: a vocabulary change is not activity on
+    them. One board-level audit event records it (kind `label_renamed`, no
+    issue), with the number of issues and findings it touched.
+    """
+    actor = ctx.actor(actor)
+    old, new = validate_label(old), validate_label(new)
+    if old == new:
+        raise ValidationError("new label name is the same as the old one", field="new")
+    with tx(ctx.conn):
+        row = ctx.conn.execute("SELECT id FROM label WHERE name=?", (old,)).fetchone()
+        if not row:
+            raise NotFoundError(f"no label {old!r}", label=old)
+        n_issues = ctx.conn.execute("SELECT count(*) FROM issue_label WHERE label_id=?",
+                                    (row["id"],)).fetchone()[0]
+        target = ctx.conn.execute("SELECT id FROM label WHERE name=?", (new,)).fetchone()
+        if target:
+            ctx.conn.execute("INSERT OR IGNORE INTO issue_label(issue_id, label_id) "
+                             "SELECT issue_id, ? FROM issue_label WHERE label_id=?",
+                             (target["id"], row["id"]))
+            ctx.conn.execute("DELETE FROM label WHERE id=?", (row["id"],))
+        else:
+            ctx.conn.execute("UPDATE label SET name=? WHERE id=?", (new, row["id"]))
+        n_findings = 0
+        if ctx.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                            "AND name='finding_entity'").fetchone():
+            n_findings = ctx.conn.execute("SELECT count(*) FROM finding_entity WHERE entity=?",
+                                          (old,)).fetchone()[0]
+            ctx.conn.execute("INSERT OR IGNORE INTO finding_entity(finding_id, entity) "
+                             "SELECT finding_id, ? FROM finding_entity WHERE entity=?", (new, old))
+            ctx.conn.execute("DELETE FROM finding_entity WHERE entity=?", (old,))
+        merged = target is not None
+        events.record(ctx.conn, issue_id=None, issue_key=None, actor=actor, kind="label_renamed",
+                      field="label", old=old, new=new,
+                      note=f"{n_issues} issues, {n_findings} findings" + ("; merged" if merged else ""))
+    return {"old": old, "new": new, "issues": n_issues, "findings": n_findings, "merged": merged}
+
+
 def delete_issue(ctx, key, actor=None):
     """Hard-delete an issue. Its audit rows survive, keyed by issue_key."""
     actor = ctx.actor(actor)

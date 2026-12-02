@@ -376,6 +376,12 @@ def cmd_label_rm(svc, args):
     return Out(issue.to_dict(), f"{issue.key} labels: {' '.join(issue.labels) or '(none)'}")
 
 
+def cmd_label_rename(svc, args):
+    r = svc.rename_label(args.old, args.new)
+    how = "merged into" if r["merged"] else "renamed to"
+    return Out(r, f"{r['old']} {how} {r['new']}: {r['issues']} issues, {r['findings']} findings")
+
+
 def cmd_label_list(svc, args):
     labels = svc.list_labels()
     return Out(labels, table(["LABEL", "ISSUES"],
@@ -958,6 +964,9 @@ def build_parser():
     p = leaf(label, "add", cmd_label_add)
     p.add_argument("key")
     p.add_argument("labels", nargs="+")
+    p = leaf(label, "rename", cmd_label_rename)
+    p.add_argument("old")
+    p.add_argument("new")
     p = leaf(label, "rm", cmd_label_rm)
     p.add_argument("key")
     p.add_argument("labels", nargs="+")

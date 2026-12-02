@@ -106,6 +106,9 @@ class Service:
     def list_labels(self):
         return issues.list_labels(self)
 
+    def rename_label(self, old, new, actor=None):
+        return issues.rename_label(self, old, new, actor)
+
     # -- comments / links / history ---------------------------------------
     def add_comment(self, key, body, author=None):
         return comments.add_comment(self, key, body, author)

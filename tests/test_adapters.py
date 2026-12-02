@@ -618,3 +618,37 @@ class TestDocsEndpoint(HttpMixin, TamTestCase):
             with self.subTest(path=path):
                 status, _, _ = self.raw(path)
                 self.assertEqual(status, 404)
+
+
+class TestLabelRenameParity(CliMixin, HttpMixin, McpMixin, TamTestCase):
+    """Label rename behaves the same on every surface (TAM-862)."""
+
+    def setUp(self):
+        super().setUp()
+        self.config.token_path.parent.mkdir(parents=True, exist_ok=True)
+        self.config.token_path.write_text("parity-token\n")
+        self.start_api()
+        self.server = self.mcp_server()
+        for name in ("a", "b", "c"):
+            self.svc.create_issue(title=name, labels=[name])
+
+    def test_rename_is_identical_across_adapters(self):
+        cli = self.run_json("label", "rename", "a", "x/a")["data"]
+        _, body = self.http("POST", "/api/labels/rename", {"old": "b", "new": "x/b"})
+        _, mcp = self.call(self.server, "tam_rename_label", {"old": "c", "new": "x/c"})
+        strip = lambda r: {k: r[k] for k in ("issues", "findings", "merged")}  # noqa: E731
+        self.assertEqual(strip(cli), strip(body["data"]))
+        self.assertEqual(strip(body["data"]), strip(mcp))
+        self.assertEqual(sorted(l["name"] for l in self.svc.list_labels()), ["x/a", "x/b", "x/c"])
+
+    def test_refusals_are_identical(self):
+        cli = self.run_json("label", "rename", "nope", "x/nope", expect=3)["error"]["code"]
+        status, body = self.http("POST", "/api/labels/rename", {"old": "nope", "new": "x/nope"})
+        _, mcp = self.call(self.server, "tam_rename_label", {"old": "nope", "new": "x/nope"})
+        self.assertEqual((cli, status, body["error"]["code"], mcp["error"]["code"]),
+                         ("not_found", 404, "not_found", "not_found"))
+        cli = self.run_json("label", "rename", "a", "a", expect=4)["error"]["code"]
+        status, body = self.http("POST", "/api/labels/rename", {"old": "a", "new": "a"})
+        _, mcp = self.call(self.server, "tam_rename_label", {"old": "a", "new": "a"})
+        self.assertEqual((cli, status, body["error"]["code"], mcp["error"]["code"]),
+                         ("validation", 400, "validation", "validation"))

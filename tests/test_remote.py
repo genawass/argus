@@ -91,6 +91,13 @@ class TestRemoteParity(RemoteTestCase):
                                             "kind": "pitfall", "claim": "x", "quote": "y"}])
         self.assertEqual((res["imported"], res["mismatches"]), (1, []))
 
+    def test_label_rename_works_remotely(self):
+        """TAM-862: the vocabulary pass runs over the API."""
+        key = self.svc.create_issue(title="x", labels=["navy"]).key
+        r = self.remote.rename_label("navy", "data/navy")
+        self.assertEqual((r["issues"], r["merged"]), (1, False))
+        self.assertEqual(list(self.svc.get_issue(key).labels), ["data/navy"])
+
     def test_workflow_config_is_fetched_from_the_server(self):
         self.assertEqual(self.remote.config.timezone, self.config.timezone)
         self.assertEqual(self.remote.config.wip_limit, self.config.wip_limit)
