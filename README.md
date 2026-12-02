@@ -615,7 +615,7 @@ for a private cluster network, not for an untrusted one.
 The knowledge lint reads three more keys, all optional:
 
 ```json
-{ "datasets": { "navy": {
+{ "datasets": { "data/navy": {
     "canonical": "/mnt/datasets/data/detection/project_2d_navy_v6_non_dup_0.97_fixed",
     "since": "2026-08-20T10:20:47Z", "source": "TAM-86",
     "sha256": "<tools/dataset_fingerprint.py output>",

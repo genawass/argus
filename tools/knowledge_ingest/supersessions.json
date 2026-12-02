@@ -1,20 +1,20 @@
 {
  "_doc": "The 15 cross-issue supersession/dispute entries on the TAM-845 hand-built pages (comments 5240/5241), as targets. A link hits an entry when its two findings come from one issue in `a` and one in `b` (either direction, any relation) and `keywords` (regex, case-insensitive) matches either claim.",
  "entries": [
-  {"id": "determinism", "entity": "yolo2e", "a": ["TAM-137"], "b": ["TAM-135"], "keywords": "determinis|scatter|0\\.0025"},
-  {"id": "wallclock-2.6x", "entity": "yolo2e", "a": ["TAM-137"], "b": ["TAM-135"], "keywords": "2\\.6|1\\.54|wall"},
-  {"id": "agpl-header", "entity": "yolo2e", "a": ["TAM-138"], "b": ["TAM-136"], "keywords": "AGPL|licen|header"},
-  {"id": "lite-head-dla", "entity": "yolo2e", "a": ["TAM-138"], "b": ["TAM-204", "TAM-212"], "keywords": "8192|DLA|lite|one2one|o2o|GPU FP16"},
-  {"id": "e2e-convergence", "entity": "yolo2e", "a": ["TAM-193"], "b": ["TAM-196", "TAM-204"], "keywords": "converg|random|one2one|o2o|capacity"},
-  {"id": "head-exploration", "entity": "yolo2e", "a": ["TAM-204"], "b": ["TAM-213", "TAM-214"], "keywords": "DetectDLAFullE2E|dw-?sep|dw-?mid|no-detach|full head"},
-  {"id": "parity-tension", "entity": "yolo2e", "a": ["TAM-137"], "b": ["TAM-194"], "keywords": "parity|equivalen"},
-  {"id": "fusion-vs-nms", "entity": "navy", "a": ["TAM-33"], "b": ["TAM-95"], "keywords": "fusion|NMS|merg"},
-  {"id": "batch-size", "entity": "navy", "a": ["TAM-74", "TAM-23"], "b": ["TAM-78"], "keywords": "batch"},
-  {"id": "annealing", "entity": "navy", "a": ["TAM-74"], "b": ["TAM-78"], "keywords": "anneal|under-?trained|LR"},
-  {"id": "barge-exposure", "entity": "navy", "a": ["TAM-74", "TAM-7"], "b": ["TAM-78", "TAM-7"], "keywords": "barge.*(exposure|oversampl|6%)|(exposure|oversampl).*barge"},
-  {"id": "nir-stage", "entity": "navy", "a": ["TAM-71"], "b": ["TAM-78"], "keywords": "stage|two-stage|best\\.pt"},
-  {"id": "merged-42.6", "entity": "navy", "a": ["TAM-32"], "b": ["TAM-95"], "keywords": "42\\.6|merg"},
-  {"id": "production-conf", "entity": "navy", "a": ["TAM-26"], "b": ["TAM-95"], "keywords": "conf|0\\.3|0\\.45|production"},
-  {"id": "rfdetr-baseline", "entity": "navy", "a": ["TAM-306", "TAM-307"], "b": ["TAM-308"], "keywords": "baseline|0\\.6207|epoch 170|full.run"}
+  {"id": "determinism", "entity": "model/yolo2e", "a": ["TAM-137"], "b": ["TAM-135"], "keywords": "determinis|scatter|0\\.0025"},
+  {"id": "wallclock-2.6x", "entity": "model/yolo2e", "a": ["TAM-137"], "b": ["TAM-135"], "keywords": "2\\.6|1\\.54|wall"},
+  {"id": "agpl-header", "entity": "model/yolo2e", "a": ["TAM-138"], "b": ["TAM-136"], "keywords": "AGPL|licen|header"},
+  {"id": "lite-head-dla", "entity": "model/yolo2e", "a": ["TAM-138"], "b": ["TAM-204", "TAM-212"], "keywords": "8192|DLA|lite|one2one|o2o|GPU FP16"},
+  {"id": "e2e-convergence", "entity": "model/yolo2e", "a": ["TAM-193"], "b": ["TAM-196", "TAM-204"], "keywords": "converg|random|one2one|o2o|capacity"},
+  {"id": "head-exploration", "entity": "model/yolo2e", "a": ["TAM-204"], "b": ["TAM-213", "TAM-214"], "keywords": "DetectDLAFullE2E|dw-?sep|dw-?mid|no-detach|full head"},
+  {"id": "parity-tension", "entity": "model/yolo2e", "a": ["TAM-137"], "b": ["TAM-194"], "keywords": "parity|equivalen"},
+  {"id": "fusion-vs-nms", "entity": "data/navy", "a": ["TAM-33"], "b": ["TAM-95"], "keywords": "fusion|NMS|merg"},
+  {"id": "batch-size", "entity": "data/navy", "a": ["TAM-74", "TAM-23"], "b": ["TAM-78"], "keywords": "batch"},
+  {"id": "annealing", "entity": "data/navy", "a": ["TAM-74"], "b": ["TAM-78"], "keywords": "anneal|under-?trained|LR"},
+  {"id": "barge-exposure", "entity": "data/navy", "a": ["TAM-74", "TAM-7"], "b": ["TAM-78", "TAM-7"], "keywords": "barge.*(exposure|oversampl|6%)|(exposure|oversampl).*barge"},
+  {"id": "nir-stage", "entity": "data/navy", "a": ["TAM-71"], "b": ["TAM-78"], "keywords": "stage|two-stage|best\\.pt"},
+  {"id": "merged-42.6", "entity": "data/navy", "a": ["TAM-32"], "b": ["TAM-95"], "keywords": "42\\.6|merg"},
+  {"id": "production-conf", "entity": "data/navy", "a": ["TAM-26"], "b": ["TAM-95"], "keywords": "conf|0\\.3|0\\.45|production"},
+  {"id": "rfdetr-baseline", "entity": "data/navy", "a": ["TAM-306", "TAM-307"], "b": ["TAM-308"], "keywords": "baseline|0\\.6207|epoch 170|full.run"}
  ]
 }
