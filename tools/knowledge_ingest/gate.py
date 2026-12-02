@@ -26,6 +26,13 @@ from common import norm, read_json  # noqa: E402
 from ingest import digest  # noqa: E402
 
 
+def same_entity(entity, entities):
+    """Match an entity label with or without its prefix: the pilot runs predate the
+    2026-12-02 rename (navy -> data/navy), and new runs use the prefixed names."""
+    bare = lambda e: e.split("/", 1)[-1]  # noqa: E731
+    return entity in entities or bare(entity) in {bare(e) for e in entities}
+
+
 def load(W):
     return read_json(W / "findings.json", []), read_json(W / "order.json", [])
 
@@ -59,7 +66,7 @@ def cases(W):
     rows = []
     for c in cfg:
         rx = re.compile(c["keywords"], re.I)
-        hits = [f for f in findings if f["source"] in c["earlier"] and c["entity"] in f["entities"]
+        hits = [f for f in findings if f["source"] in c["earlier"] and same_entity(c["entity"], f["entities"])
                 and f["status"] != "rejected" and rx.search((f["claim"] or "") + " " + (f["quote"] or ""))]
         later_created = min(read_json(W / "issues" / f"{k}.json")["created_at"] for k in c["later"])
         earlier_settled = min((first_settle[k] for k in c["earlier"] if k in first_settle), default=None)

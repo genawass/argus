@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Snapshot the issues for a set of entity labels, ready for ingest.
 
-    python3 fetch.py WORKDIR --entities yolo2e,navy
+    python3 fetch.py WORKDIR --entities model/yolo2e,data/navy
     python3 fetch.py WORKDIR --reorder [--quiet-hours 24]   # rebuild order.json, no fetch
 
 Writes, under WORKDIR:

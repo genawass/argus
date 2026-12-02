@@ -11,7 +11,7 @@ Stdlib only. One model call per step, through headless Claude Code.
 ```sh
 source /mnt/datasets/tam/env.sh                              # TAM_API_URL, TAM_API_TOKEN
 W=~/ki-work                                                  # keep the workdir out of the repo
-python3 fetch.py  $W --entities yolo2e,navy                  # snapshot + ingest steps
+python3 fetch.py  $W --entities model/yolo2e,data/navy      # snapshot + ingest steps
 python3 fetch.py  $W --reorder --quiet-hours 24             # rebuild steps, same snapshot
 python3 ingest.py $W --backend dry --until 2026-12-01T00:00:00Z          # prompts only, free
 python3 ingest.py $W --backend claude-cli --model <model> --until ...    # the paid run

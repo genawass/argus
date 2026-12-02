@@ -22,10 +22,10 @@ pre-fix copy restored under the old name, and nothing noticed for three weeks.
   fingerprint        a run's `dataset_sha256` differs from the registered one
 
 The dataset registry lives in config.json, because nothing on the board records
-"this is navy's dataset" today:
+"this is navy's dataset" today. Keys are entity labels:
 
   "datasets": {
-    "navy": {"canonical": "/mnt/datasets/data/detection/project_2d_navy_v6_non_dup_0.97_fixed",
+    "data/navy": {"canonical": "/mnt/datasets/data/detection/project_2d_navy_v6_non_dup_0.97_fixed",
              "since": "2026-08-20", "source": "TAM-86",
              "sha256": null, "allowed": [], "deprecated": []}
   },
