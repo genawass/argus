@@ -92,7 +92,7 @@ class Api:
         return common.post(path, body)
 
 
-def publish(W, records, api, generated_by, force=False, dry_run=False, log=print):
+def publish(W, records, api, generated_by, force=False, dry_run=False, log=print, adopt=False):
     state = read_json(W / "published.json") or {"api": os.environ.get("TAM_API_URL"),
                                                  "ids": {}, "links": []}
     ids, sent = state["ids"], {tuple(x) for x in state["links"]}
@@ -105,7 +105,7 @@ def publish(W, records, api, generated_by, force=False, dry_run=False, log=print
     log(f"{len(records)} findings from {len(sources)} issues: {len(new)} to import, "
         f"{len(records) - len(new)} already published; {len(cross)} links to send separately")
     if dry_run:
-        return {"import": len(new), "links": len(cross), "mismatches": []}
+        return {"import": len(new), "links": len(cross), "mismatches": [], "adopted": []}
 
     if not ids and not force:
         held = [k for k in sources if api.get("/api/findings", {"issue": k, "status": ALL_STATUSES,
@@ -136,17 +136,33 @@ def publish(W, records, api, generated_by, force=False, dry_run=False, log=print
     if cross:
         log(f"linked {len(cross)} pairs across publishes")
 
-    status = {}
+    status, sup_by = {}, {}
     for k in sources:
         for f in api.get("/api/findings", {"issue": k, "status": ALL_STATUSES}):
             status[int(str(f["id"]).lstrip("Ff"))] = f["status"]
+            sup_by[int(str(f["id"]).lstrip("Ff"))] = f.get("superseded_by")
+    adopted = []
+    if adopt:
+        # The board is where people review findings: a finding they superseded or rejected
+        # there after it was published is retired here too, so later steps stop seeing it
+        # as current. Anything else that differs is still a mismatch to report.
+        back = {v: k for k, v in ids.items()}
+        for r in records:
+            got = status.get(ids.get(r["id"]))
+            if r.get("status", "current") == "current" and got in ("superseded", "rejected"):
+                r["status"] = got
+                if got == "superseded" and sup_by.get(ids[r["id"]]) in back:
+                    r["superseded_by"] = back[sup_by[ids[r["id"]]]]
+                adopted.append(r["id"])
+        if adopted:
+            log(f"adopted {len(adopted)} status change(s) made on the board: {', '.join(adopted[:10])}")
     mismatches = [{"id": r["id"], "tam": f"F{ids[r['id']]}", "expected": r.get("status", "current"),
                    "got": status.get(ids[r["id"]])}
                   for r in records if status.get(ids[r["id"]]) != r.get("status", "current")]
     for m in mismatches:
         log(f"status mismatch: {m['id']} (TAM {m['tam']}) expected {m['expected']}, got {m['got']}")
     log(f"verified {len(records) - len(mismatches)}/{len(records)} statuses on the board")
-    return {"import": len(new), "links": len(cross), "mismatches": mismatches}
+    return {"import": len(new), "links": len(cross), "mismatches": mismatches, "adopted": adopted}
 
 
 def main():
@@ -158,7 +174,11 @@ def main():
     ap.add_argument("--generated-by", default=None, help="default: model and workdir name")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true", help="publish into issues that already have findings")
+    ap.add_argument("--adopt-board", action="store_true",
+                    help="retire findings people superseded or rejected on the board, in findings.json")
     args = ap.parse_args()
+    if args.adopt_board and args.links:
+        sys.exit("--adopt-board writes findings.json; run it without --links")
     W = Path(args.workdir)
     findings = read_json(W / "findings.json")
     if not findings:
@@ -170,7 +190,9 @@ def main():
     if not args.dry_run:
         common.require_env()
     res = publish(W, records, Api(), args.generated_by or default_generated_by(W),
-                  force=args.force, dry_run=args.dry_run)
+                  force=args.force, dry_run=args.dry_run, adopt=args.adopt_board)
+    if res["adopted"]:
+        write_json(W / "findings.json", records)
     sys.exit(1 if res["mismatches"] else 0)
 
 

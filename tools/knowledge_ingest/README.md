@@ -65,6 +65,16 @@ or none ran for 36 hours.
   again on every run because its path changes with each extension update.
 - **One run at a time:** a lock file makes a second run (for example a backfill started
   by hand) exit instead of overlapping.
+- **Reviews flow back:** every run publishes, even with no steps due. A finding that a
+  person superseded or rejected on the board after it was published is retired in
+  `findings.json` too, so later steps stop seeing it as current (`publish.py --adopt-board`
+  does the same by hand). Any other difference is still reported as a mismatch.
+- **Restatements:** an issue ingested twice (a quiet point, then its settle) is shown its own
+  earlier findings, yet the model often re-records one with a detail more. A new finding
+  whose distinctive tokens overlap an earlier current finding of the same issue at
+  Jaccard >= 0.5 supersedes it (`checks.restates`). At 0.4-0.5 different claims about the
+  same run start to match, so the bar stays at 0.5. The 55 such pairs already on the board
+  were superseded once on 2026-12-02.
 
 ```sh
 python3 run.py --dry-run               # what is due, no model calls

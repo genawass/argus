@@ -129,43 +129,55 @@ def run(W, args, log=print):
         due, pending = due_steps(W, until)
         report.update(steps_due=len(due), steps_pending_before=len(pending))
         log(f"{len(entities)} entity labels; {len(due)} steps due, {len(pending)} not yet ingested")
-        if args.dry_run or not pending:
+        if args.dry_run:
             report.update(steps_done=0, steps_pending=len(pending), cost_usd=0.0)
             return report
-        offset = (W / "calls.jsonl").stat().st_size if (W / "calls.jsonl").exists() else 0
-        before = {f["id"] for f in read_json(W / "findings.json", [])}
-        cmd = [sys.executable, str(HERE / "ingest.py"), str(W), "--backend", "claude-cli",
-               "--model", args.model, "--contradiction-pass", "--until", until,
-               "--max-run-usd", str(args.max_run_usd), "--claude-bin", claude_bin()]
-        proc = subprocess.run(cmd, capture_output=True, text=True)
-        (W / "logs").mkdir(exist_ok=True)
-        with (W / "logs" / f"{report['started_at'][:10]}.log").open("a") as fh:
-            fh.write(proc.stdout + proc.stderr)
-        calls = calls_since(W, offset)
-        ok = [c for c in calls if "error" not in c]
-        report["cost_usd"] = round(sum((c.get("cost_usd") or 0) + (c.get("pass_cost_usd") or 0)
-                                       for c in ok), 4)
-        report["steps_done"] = len(ok)
-        report["stopped_at_ceiling"] = "stopped at the run ceiling" in proc.stdout
-        failed = [c for c in calls if "error" in c]
-        if proc.returncode != 0:
-            report["error"] = (failed[-1]["step"] + ": " + failed[-1]["error"][:300]) if failed \
-                else (proc.stderr.strip().splitlines() or ["ingest failed"])[-1][:300]
-        new = [f for f in read_json(W / "findings.json", []) if f["id"] not in before]
-        report["findings_new"] = {s: sum(f["status"] == s for f in new)
-                                  for s in ("current", "superseded", "rejected")}
-        report["steps_pending"] = len(due_steps(W, until)[1])
+        if pending:
+            _ingest(W, args, until, report)
+        else:
+            report.update(steps_done=0, steps_pending=0, cost_usd=0.0)
+        # Publish even with nothing new: it also brings back reviews made on the board.
         findings = read_json(W / "findings.json", [])
         if findings:
             res = publish.publish(W, findings, publish.Api(), f"{args.model} knowledge_ingest prod",
-                                  log=log)
+                                  log=log, adopt=True)
+            if res["adopted"]:
+                write_json(W / "findings.json", findings)
             report["published"] = {"findings": res["import"], "links": res["links"],
-                                   "mismatches": len(res["mismatches"])}
+                                   "mismatches": len(res["mismatches"]),
+                                   "adopted": len(res["adopted"])}
     except Exception as err:          # reported in the digest, not swallowed
         report["error"] = f"{type(err).__name__}: {err}"[:500]
     finally:
         report["finished_at"] = now_iso()
     return report
+
+
+def _ingest(W, args, until, report):
+    """Run ingest.py over the pending steps and record what it did in `report`."""
+    offset = (W / "calls.jsonl").stat().st_size if (W / "calls.jsonl").exists() else 0
+    before = {f["id"] for f in read_json(W / "findings.json", [])}
+    cmd = [sys.executable, str(HERE / "ingest.py"), str(W), "--backend", "claude-cli",
+           "--model", args.model, "--contradiction-pass", "--until", until,
+           "--max-run-usd", str(args.max_run_usd), "--claude-bin", claude_bin()]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    (W / "logs").mkdir(exist_ok=True)
+    with (W / "logs" / f"{report['started_at'][:10]}.log").open("a") as fh:
+        fh.write(proc.stdout + proc.stderr)
+    calls = calls_since(W, offset)
+    ok = [c for c in calls if "error" not in c]
+    report["cost_usd"] = round(sum((c.get("cost_usd") or 0) + (c.get("pass_cost_usd") or 0)
+                                   for c in ok), 4)
+    report["steps_done"] = len(ok)
+    report["stopped_at_ceiling"] = "stopped at the run ceiling" in proc.stdout
+    failed = [c for c in calls if "error" in c]
+    if proc.returncode != 0:
+        report["error"] = (failed[-1]["step"] + ": " + failed[-1]["error"][:300]) if failed \
+            else (proc.stderr.strip().splitlines() or ["ingest failed"])[-1][:300]
+    new = [f for f in read_json(W / "findings.json", []) if f["id"] not in before]
+    report["findings_new"] = {s: sum(f["status"] == s for f in new)
+                              for s in ("current", "superseded", "rejected")}
+    report["steps_pending"] = len(due_steps(W, until)[1])
 
 
 def main():
