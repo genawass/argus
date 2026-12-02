@@ -54,7 +54,7 @@ The token is generated at `tam init` with mode 600. There is one shared token: i
 | `GET` | `/api/issues` | yes | Search and filter issues. Closed excluded unless asked for. |
 | `POST` | `/api/issues` | yes | Create an issue. Body: title (required) plus any issue field. |
 | `DELETE` | `/api/issues/{key}` | yes | Delete an issue. Its audit history survives. |
-| `GET` | `/api/issues/{key}` | yes | One issue with subtasks, links and allowed next statuses. |
+| `GET` | `/api/issues/{key}` | yes | One issue with subtasks, links, allowed next statuses and `knowledge` (`?knowledge=brief|full|none`). |
 | `PATCH` | `/api/issues/{key}` | yes | Update issue fields. Status is rejected here - use /transition. |
 
 ## Issue detail
@@ -115,6 +115,7 @@ The token is generated at `tam init` with mode 600. There is one shared token: i
 | `POST` | `/api/findings/(?P<fid>F?)/review` | yes | Verify or reject a finding. Body: verdict (verified|rejected), note. |
 | `POST` | `/api/findings/import` | yes | Load an ingest run's findings.json, preserving statuses. Body: records, generated_by. |
 | `POST` | `/api/issues/{key}/findings` | yes | Record findings read from an issue. Body: findings, observed_at, generated_by. |
+| `GET` | `/api/issues/{key}/knowledge` | yes | Current findings for the entity labels on an issue or its parent (`?full=1` for all). |
 | `GET` | `/api/labels` | yes | All labels with usage counts. |
 | `POST` | `/api/labels/rename` | yes | Rename a label on every issue carrying it (`old`, `new`); into an existing label merges. |
 | `GET` | `/api/next` | yes | The pull queue: todo, unblocked, ordered, gated on each lane's headroom. |

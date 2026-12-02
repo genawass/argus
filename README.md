@@ -399,7 +399,10 @@ Format and Karpathy's "LLM wiki". There is one page per issue, with YAML
 frontmatter holding status, labels, params, latest metrics and provenance, and
 sections for related issues, targets, comments and history. One page per label
 lists every issue that carries it, which makes labels like `dataset/navy_v11`
-act as entity hubs in a graph view. `index.md` and a month-split `log/` round it out.
+act as entity hubs in a graph view. A label with findings opens with "What we
+know": its current findings grouped as pitfalls, ruled out, corrections and
+results. Each is linked to its source issue and marked when unverified or
+disputed, and superseded findings follow. `index.md` and a month-split `log/` round it out.
 
 The export is one-way: the database stays the source of truth, nothing reads the
 files back, and re-running regenerates them. It works the same in API mode. The
@@ -616,7 +619,7 @@ the API token against the original root — use `--home` to move everything.
 python3 -m unittest discover -s tests -t .
 ```
 
-360 tests, no dependencies, roughly thirty seconds. They cover the transition
+381 tests, no dependencies, roughly thirty seconds. They cover the transition
 matrix exhaustively (every declared move legal, every undeclared one refused),
 both guards, link pairing and cycle detection, every query filter, audit
 completeness, concurrent writers against one database, and adapter parity.

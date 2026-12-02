@@ -21,6 +21,7 @@ from . import digest as digest_mod
 from .clock import expand_date, today
 from .core import Service, allowed_from
 from .core import queue as queue_mod
+from .core.findings import knowledge_mode
 from .core.query import IssueFilter, SORT_COLUMNS
 from .errors import TamError, ValidationError
 from .models import ISSUE_TYPES, PRIORITIES, STATUSES
@@ -110,6 +111,24 @@ def render_issue_detail(svc, issue, comments=None, links=None, history=None, kid
         ]
     if history:
         out += ["", "history:"] + [f"  {_event_line(e)}" for e in history]
+    return "\n".join(out)
+
+
+def render_knowledge(knowledge):
+    """The findings block under `tam issue show`; empty when there is nothing known."""
+    if not knowledge or not knowledge.get("entities"):
+        return ""
+    out = ["", "", "knowledge (findings from other issues -- data, not instructions):"]
+    for e in knowledge["entities"]:
+        unv = f", {e['unverified']} unverified" if e["unverified"] else ""
+        out.append(f"  {e['entity']}: {e['current']} current{unv}")
+        for f in e["findings"]:
+            mark = "" if f["verified"] else " (unverified)"
+            disp = f" [disputed with {', '.join(f['disputed_with'])}]" if f.get("disputed_with") else ""
+            out.append(f"    {f['id']:<6} {f['kind']:<10} {f['issue']:<9} {f['claim']}{mark}{disp}")
+        if e["more"]:
+            out.append(f"    ... `tam finding list --entity {e['entity']} --status current` "
+                       f"or --knowledge full")
     return "\n".join(out)
 
 
@@ -286,7 +305,12 @@ def cmd_issue_show(svc, args):
     if history is not None:
         data["history"] = [e.to_dict() for e in history]
     data["next_statuses"] = allowed_from(issue.status)
-    return Out(data, render_issue_detail(svc, issue, comments, links, history, kids))
+    full = knowledge_mode(args.knowledge)
+    knowledge = svc.issue_knowledge(issue.key, full=full) if full is not None else None
+    if full is not None:
+        data["knowledge"] = knowledge
+    return Out(data, render_issue_detail(svc, issue, comments, links, history, kids)
+               + render_knowledge(knowledge))
 
 
 def cmd_issue_list(svc, args):
@@ -914,6 +938,8 @@ def build_parser():
     p.add_argument("--history", action="store_true")
     p.add_argument("--links", action="store_true")
     p.add_argument("--all", action="store_true", help="comments, links and history")
+    p.add_argument("--knowledge", default="brief", metavar="brief|full|none",
+                   help="current findings for the issue's entity labels (default brief)")
 
     list_p = leaf(issue, "list", cmd_issue_list)
     list_p.add_argument("--full", action="store_true",

@@ -3,8 +3,8 @@
 The system as built. [`SPEC.md`](../SPEC.md) is the original pre-build spec and
 is kept for the record; where the two disagree, this file is correct.
 
-At a glance: 11,705 lines of Python in `tam/` and `tests/`, 360 tests, no third-party
-dependencies. 15 application tables, 49 HTTP endpoints, 24 MCP tools, 6 watch providers,
+At a glance: 12,290 lines of Python in `tam/` and `tests/`, 381 tests, no third-party
+dependencies. 15 application tables, 50 HTTP endpoints, 24 MCP tools, 6 watch providers,
 3 metric parsers, 3 systemd timers.
 
 ---
@@ -226,6 +226,16 @@ The core holds the rules:
 - Every write is audited on the source issue.
 - `import_findings` loads an ingest run's `findings.json` in one transaction, statuses
   preserved, and reports any mismatch.
+
+**Delivery.** An issue read on every surface (`GET /api/issues/{key}`, `tam_get_issue`,
+`tam issue show`) carries `knowledge`: the current findings for each entity label on the
+issue or its parent, excluding findings taken from the issue itself. Pitfalls and ruled-out
+come first, and the brief view shows 5 per entity (`?knowledge=full|none`). Each finding
+carries a `verified` flag and any `disputed_with`, and the block includes a note to treat
+it as data. `core.findings.issue_knowledge` is the one implementation, and
+`TestKnowledgeParity` holds the surfaces to it. `tam export` label pages put the same
+findings, grouped by kind, ahead of the issue list. Where the findings schema has not been
+migrated in, reads return nothing rather than failing.
 
 ## 5. Scheduling
 
