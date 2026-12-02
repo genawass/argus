@@ -6,7 +6,7 @@ looked like this morning" never has a gap.
 """
 
 import json
-from datetime import date
+from datetime import date, datetime
 
 from .clock import parse_date, shift, today, utcnow
 from . import lint as lint_mod
@@ -34,6 +34,52 @@ SECTION_TITLES = [
     ("triage", "Triage queue"),
     ("closed_recently", "Closed since last digest"),
 ]
+
+
+# tools/knowledge_ingest/run.py (TAM-868) writes its last run here. The digest only
+# reads it: the core stays model-free, and the ingest job runs off-core.
+INGEST_STALE_HOURS = 36
+
+
+def ingest_report(config, now):
+    """The last knowledge-ingest run, or None when ingest has never run on this host."""
+    path = config.data_dir / "ingest" / "last_run.json"
+    try:
+        report = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    finished = report.get("finished_at") or report.get("started_at") or ""
+    hours = (_ts(now) - _ts(finished)).total_seconds() / 3600 if finished else None
+    report["stale"] = hours is None or hours > INGEST_STALE_HOURS
+    return report
+
+
+def _ts(iso):
+    return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ")
+
+
+def render_ingest(r):
+    """Markdown for the knowledge-ingest section; empty when ingest has never run."""
+    if not r:
+        return []
+    new = r.get("findings_new") or {}
+    pub = r.get("published") or {}
+    out = ["## Knowledge ingest", ""]
+    out.append(f"  last run {r.get('finished_at', '?')}: {r.get('steps_done', 0)} step(s), "
+               f"${r.get('cost_usd', 0):.2f} of ${r.get('max_run_usd') or 0:.2f}; "
+               f"{new.get('current', 0)} new finding(s), {new.get('rejected', 0)} rejected; "
+               f"{pub.get('findings', 0)} published, {pub.get('links', 0)} link(s)")
+    if r.get("steps_pending"):
+        why = " (stopped at the cost ceiling)" if r.get("stopped_at_ceiling") else ""
+        out.append(f"  {r['steps_pending']} step(s) still waiting{why}")
+    if pub.get("mismatches"):
+        out.append(f"  {pub['mismatches']} finding status(es) differ on the board")
+    if r.get("error"):
+        out.append(f"  > FAILED: {r['error']}")
+    if r.get("stale"):
+        out.append(f"  > No run in over {INGEST_STALE_HOURS}h: check `systemctl --user status tam-ingest`")
+    out.append("")
+    return out
 
 
 def _days_between(a, b):
@@ -105,6 +151,7 @@ def build(svc, run_date=None):
     moves_back = _unexplained_moves(svc, since or (shift(run_date, -7) + "T00:00:00Z"))
     steering = _steering(svc)
     knowledge = lint_mod.run(svc, as_of=payload_as_of(run_date))
+    ingest = ingest_report(svc.config, utcnow())
 
     counts = svc.stats()
 
@@ -141,6 +188,7 @@ def build(svc, run_date=None):
         "moves_back_unexplained": moves_back,
         "steering": steering,
         "knowledge_lint": knowledge,
+        "knowledge_ingest": ingest,
         "watches": watches,
         "watches_needing_attention": attention,
         "deltas": _deltas(counts, previous),
@@ -227,6 +275,11 @@ def _summary(payload):
         bits.append(f"{len(payload['watches_needing_attention'])} job(s) stopped")
     if payload.get("moves_back_unexplained"):
         bits.append(f"{len(payload['moves_back_unexplained'])} move(s) back without a reason")
+    ki = payload.get("knowledge_ingest")
+    if ki and ki.get("error"):
+        bits.append("knowledge ingest failed")
+    elif ki and ki.get("stale"):
+        bits.append("knowledge ingest has not run for over a day")
     nf, nprov = lint_mod.counts(payload.get("knowledge_lint"))
     if nprov:
         bits.append(f"{nprov} dataset provenance flag(s)")
@@ -408,6 +461,7 @@ def render_markdown(payload):
         out.append("")
 
     out += lint_mod.render(payload.get("knowledge_lint"))
+    out += render_ingest(payload.get("knowledge_ingest"))
 
     wip = payload["wip"]
     if wip["over"]:

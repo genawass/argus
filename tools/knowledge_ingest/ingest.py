@@ -260,6 +260,8 @@ def main():
     ap.add_argument("--context-limit", type=int, default=40,
                     help="most prior findings shown per step; 0 shows all (v0 behaviour)")
     ap.add_argument("--max-budget-usd", type=float, default=None, help="per call")
+    ap.add_argument("--max-run-usd", type=float, default=None,
+                    help="stop before the next step once this run has spent this much (TAM-868)")
     ap.add_argument("--contradiction-pass", action="store_true",
                     help="after each step, run contradict.py's focused pass (TAM-858)")
     ap.add_argument("--timeout", type=int, default=600)
@@ -279,6 +281,7 @@ def main():
     issues = {p.stem: read_json(p) for p in (W / "issues").glob("*.json")}
     processed = set(read_json(W / "processed.json", []))
     done_now = 0
+    spent = 0.0
 
     for row in order:
         key = row["key"]
@@ -286,6 +289,9 @@ def main():
         if step in processed and args.backend != "dry":
             continue
         if args.limit is not None and done_now >= args.limit:
+            break
+        if args.max_run_usd is not None and spent >= args.max_run_usd:
+            print(f"stopped at the run ceiling: ${spent:.2f} of ${args.max_run_usd:.2f}")
             break
         issue = read_json(W / "issues" / f"{key}.json")
         prompt = build_prompt(issue, findings, row, issues, args.context_limit)
@@ -335,6 +341,7 @@ def main():
                 pass_links = contradict.validate(rel.get("relations") or [], new, cands)
                 contradict.apply(pass_links, {f["id"]: f for f in findings})
                 meta["pass_cost_usd"] = pmeta.get("cost_usd")
+        spent += (meta.get("cost_usd") or 0) + (meta.get("pass_cost_usd") or 0)
         processed.add(step)
         write_json(W / "findings.json", findings)
         write_json(W / "processed.json", sorted(processed))
