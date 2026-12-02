@@ -431,14 +431,20 @@ class RemoteService:
                               "actor": actor or self.config.actor})
         return data
 
+    def correct_claim(self, finding_id, claim, reason, actor=None):
+        data, _ = self._call("POST", f"/api/findings/{finding_id}/claim",
+                             {"claim": claim, "reason": reason,
+                              "actor": actor or self.config.actor})
+        return data["changed"]
+
     def issue_knowledge(self, key, full=False):
         data, _ = self._call("GET", f"/api/issues/{key}/knowledge" + ("?full=1" if full else ""))
         return data
 
-    def import_findings(self, records, generated_by=None, actor=None):
+    def import_findings(self, records, generated_by=None, actor=None, known=None):
         data, _ = self._call("POST", "/api/findings/import",
                              {"records": records, "generated_by": generated_by,
-                              "actor": actor or self.config.actor})
+                              "actor": actor or self.config.actor, "known": known})
         return data
 
     def heartbeat(self, key, ref="run", **kw):

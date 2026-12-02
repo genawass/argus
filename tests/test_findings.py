@@ -163,3 +163,35 @@ class FindingsTest(TamTestCase):
         with self.assertRaises(ValidationError):
             self.svc.import_findings(recs)
         self.assertEqual(self.svc.list_findings(), [])
+
+
+class FindingCitationsTest(TamTestCase):
+    """Claims cite findings in ingest numbering; the board renumbers only those tokens."""
+
+    def setUp(self):
+        super().setUp()
+        self.key = self.mk("Train").key
+
+    def rec(self, fid, claim, **kw):
+        return {"id": fid, "source": self.key, "entities": ["navy"], "kind": "result",
+                "claim": claim, "quote": claim, "settled_at": "2026-08-01T00:00:00Z", **kw}
+
+    def test_import_rewrites_listed_cites_from_batch_and_known(self):
+        old = self.svc.add_findings(self.key, [f()])[0]          # published earlier, board id old
+        res = self.svc.import_findings(
+            [self.rec("F7", "base"),
+             self.rec("F8", "F7 and F3 hold; fold F1 differs", cites=["F7", "F3"])],
+            known={"F3": old["id"]})
+        got = self.svc.get_finding(res["ids"]["F8"])["claim"]
+        self.assertEqual(got, f"F{res['ids']['F7']} and F{old['id']} hold; fold F1 differs")
+
+    def test_correct_claim_is_audited_and_keeps_the_quote(self):
+        x = self.svc.add_findings(self.key, [f()])[0]
+        self.assertTrue(self.svc.correct_claim(x["id"], "Best mAP50 0.8572 (renumbered)", "ids"))
+        self.assertFalse(self.svc.correct_claim(x["id"], "Best mAP50 0.8572 (renumbered)", "ids"))
+        y = self.svc.get_finding(x["id"])
+        self.assertEqual((y["claim"], y["quote"]), ("Best mAP50 0.8572 (renumbered)", x["quote"]))
+        self.assertIn("finding_claim", [e.field_name for e in self.svc.history(self.key)])
+        with self.assertRaises(ValidationError):
+            self.svc.correct_claim(x["id"], " ", "empty")
+

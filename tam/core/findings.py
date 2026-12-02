@@ -286,7 +286,34 @@ def review_finding(ctx, fid, verdict, note=None, actor=None):
     return get_finding(ctx, row["id"])
 
 
-def import_findings(ctx, records, generated_by=None, actor=None):
+_CITE = re.compile(r"\bF(\d+)\b")
+
+
+def _rewrite_cites(claim, cites, mapping):
+    """Replace the ingest ids listed in `cites` with board ids; leave every other F-token."""
+    cites = set(cites or ())
+    return _CITE.sub(lambda m: f"F{mapping[m.group(0)]}"
+                     if m.group(0) in cites and m.group(0) in mapping else m.group(0), claim)
+
+
+def correct_claim(ctx, fid, claim, reason, actor=None):
+    """Replace a finding's claim text, audited on its source issue. For corrections such as
+    finding ids that were written in ingest numbering; the quote is never changed."""
+    if not (claim or "").strip():
+        raise ValidationError("claim must not be empty", field="claim")
+    actor, now = ctx.actor(actor), utcnow()
+    with tx(ctx.conn):
+        row = _get_row(ctx.conn, fid)
+        if row["claim"] == claim:
+            return False
+        ctx.conn.execute("UPDATE finding SET claim=? WHERE id=?", (claim, row["id"]))
+        events.record(conn=ctx.conn, issue_id=row["issue_id"], issue_key=row["issue_key"],
+                      actor=actor, kind="updated", field="finding_claim", old=row["claim"],
+                      new=claim, note=reason, at=now)
+    return True
+
+
+def import_findings(ctx, records, generated_by=None, actor=None, known=None):
     """Load an ingest run's findings.json, preserving statuses and links.
 
     Records use the ingest format: id ("F12"), source, entities, kind, claim,
@@ -294,6 +321,9 @@ def import_findings(ctx, records, generated_by=None, actor=None):
     one transaction. Superseded findings are inserted current and become
     superseded through their links, applied in the order they were made; the
     result is compared with each record's status and any mismatch is reported.
+
+    A record's `cites` lists ingest ids its claim refers to; they are rewritten to board
+    ids, from this batch or from `known` (ingest id -> board id, earlier publishes).
     """
     if not isinstance(records, list) or not records:
         raise ValidationError("records must be a non-empty list", field="records")
@@ -307,6 +337,11 @@ def import_findings(ctx, records, generated_by=None, actor=None):
             status = "rejected" if r.get("status") == "rejected" else "current"
             idmap[r["id"]] = _insert(ctx, issues[key], {**r, "status": status},
                                      None, generated_by, actor, now)
+        mapping = {**{k: int(v) for k, v in (known or {}).items()}, **idmap}
+        for r in records:
+            if r.get("cites"):
+                claim = _rewrite_cites(r.get("claim") or "", r["cites"], mapping)
+                ctx.conn.execute("UPDATE finding SET claim=? WHERE id=?", (claim, idmap[r["id"]]))
         linked = set()
         for r in sorted(records, key=lambda r: (r.get("settled_at") or "", int(str(r["id"]).lstrip("Ff")))):
             for old in r.get("supersedes") or []:

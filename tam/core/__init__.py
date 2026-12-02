@@ -234,8 +234,11 @@ class Service:
     def review_finding(self, finding_id, verdict, note=None, actor=None):
         return findings.review_finding(self, finding_id, verdict, note, actor)
 
-    def import_findings(self, records, generated_by=None, actor=None):
-        return findings.import_findings(self, records, generated_by, actor)
+    def import_findings(self, records, generated_by=None, actor=None, known=None):
+        return findings.import_findings(self, records, generated_by, actor, known)
+
+    def correct_claim(self, finding_id, claim, reason, actor=None):
+        return findings.correct_claim(self, finding_id, claim, reason, actor)
 
     def issue_knowledge(self, key, full=False):
         return findings.issue_knowledge(self, key, full)
