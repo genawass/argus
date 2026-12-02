@@ -86,6 +86,30 @@ def render_ingest(r):
 _SCAN_CHANGE = re.compile(r"^\[scan\] (\S+) changed \S+ -> (\S+)")
 
 
+def _newly_stale(stale, since, stale_days):
+    """Split stale issues into those that crossed the threshold since `since`, and the rest.
+
+    Like stopped jobs, "every open issue untouched for a week" only grows (344 on
+    2026-12-02, 230 of them in review), so the digest lists the issues that went
+    stale since the last one and counts the rest by status. Touching an issue resets
+    it; if it goes quiet again it is listed again a week later.
+    """
+    from datetime import timedelta, timezone
+    at = datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    edge = (at - timedelta(days=stale_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    new = [i for i in stale if (i.get("updated_at") or "") >= edge]
+    by_status = {}
+    for i in stale:
+        if (i.get("updated_at") or "") < edge:
+            by_status[i["status"]] = by_status.get(i["status"], 0) + 1
+    return new, {"count": sum(by_status.values()), "by_status": by_status}
+
+
+def _stale_older_line(older):
+    parts = ", ".join(f"{n} {st}" for st, n in sorted(older["by_status"].items(), key=lambda x: -x[1]))
+    return f"  {older['count']} quiet longer, already reported: {parts} (`tam list --stale 7`)"
+
+
 def _jobs_needing_attention(svc, watches, since):
     """Watches that stopped, failed or went missing since `since`, on open issues.
 
@@ -164,10 +188,7 @@ def build(svc, run_date=None):
             "reason": reason,
         })
 
-    stale = [
-        i.to_dict()
-        for i in issues(stale_days=svc.config.stale_days, sort="updated_at")
-    ]
+    stale_all = [i.to_dict() for i in issues(stale_days=svc.config.stale_days, sort="updated_at")]
 
     # "Triage" means nobody has made a decision about it yet: still in backlog,
     # no due date, priority left at the default.
@@ -184,8 +205,9 @@ def build(svc, run_date=None):
 
     previous = previous_run(svc, run_date)
     since = previous["generated_at"] if previous else None
-    attention, ended_earlier = _jobs_needing_attention(
-        svc, watches, since or (shift(run_date, -1) + "T00:00:00Z"))
+    since_or_day = since or (shift(run_date, -1) + "T00:00:00Z")
+    attention, ended_earlier = _jobs_needing_attention(svc, watches, since_or_day)
+    stale, stale_older = _newly_stale(stale_all, since_or_day, svc.config.stale_days)
     closed_recently = _closed_since(svc, since or (run_date + "T00:00:00Z"))
     moves_back = _unexplained_moves(svc, since or (shift(run_date, -7) + "T00:00:00Z"))
     steering = _steering(svc)
@@ -231,6 +253,7 @@ def build(svc, run_date=None):
         "watches": watches,
         "watches_needing_attention": attention,
         "watches_ended_earlier": ended_earlier,
+        "stale_older": stale_older,
         "deltas": _deltas(counts, previous),
         "previous_date": previous["date"] if previous else None,
     }
@@ -426,13 +449,17 @@ def render_markdown(payload):
         "",
     ]
 
+    older = payload.get("stale_older") or {}
     for key, title in SECTION_TITLES:
         items = s[key]
+        if key == "stale" and not items and older.get("count"):
+            out += [f"## {title} (0)", "", _stale_older_line(older), ""]
+            continue
         if not items:
             continue
         note = ""
         if key == "stale":
-            note = f" (no activity in {payload['stale_days']}d)"
+            note = f" (went quiet for {payload['stale_days']}d since the last digest)"
         if key == "next_up":
             pullable = (payload.get("pull") or {}).get("pullable_now", 0)
             note = f" ({pullable} can start now, {len(items)} queued)"
@@ -446,6 +473,8 @@ def render_markdown(payload):
                 out.append(f"  {item['key']:<10} {item['status']:<10} {item['title']}{mark}")
             else:
                 out.append(_line(item, show="days_late" if key == "overdue" else None))
+        if key == "stale" and older.get("count"):
+            out.append(_stale_older_line(older))
         out.append("")
 
     pull = payload.get("pull") or {}

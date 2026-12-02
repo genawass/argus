@@ -86,3 +86,19 @@ class DigestJobsTest(TamTestCase):
         self.assertEqual(len(payload["watches_needing_attention"]), 1)
         self.assertIn("1 job(s) stopped or failed", text)
         self.assertIn("process:already-dead  ->  missing", text)
+
+
+class DigestStaleTest(TamTestCase):
+    """Only issues that went stale since the last digest are listed; the rest are counted."""
+
+    def test_newly_stale_listed_older_counted(self):
+        stale = [
+            {"key": "A", "status": "review", "updated_at": "2026-11-24T12:00:00Z"},
+            {"key": "B", "status": "review", "updated_at": "2026-11-01T00:00:00Z"},
+            {"key": "C", "status": "backlog", "updated_at": "2026-10-01T00:00:00Z"},
+        ]
+        new, older = digest._newly_stale(stale, "2026-12-01T08:00:00Z", 7)
+
+        self.assertEqual([i["key"] for i in new], ["A"])
+        self.assertEqual(older, {"count": 2, "by_status": {"review": 1, "backlog": 1}})
+        self.assertIn("2 quiet longer, already reported: ", digest._stale_older_line(older))
