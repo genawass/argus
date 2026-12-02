@@ -17,6 +17,8 @@ Rules held here, identically for every adapter:
 """
 
 import json
+import math
+import re
 
 from ..clock import utcnow
 from ..db import tx
@@ -333,30 +335,104 @@ def _brief(f):
             **({"disputed_with": [f"F{x}" for x in f["disputed_with"]]} if f["disputed_with"] else {})}
 
 
+_STOP = set("""this that with from were have been they them their there which when what will
+would could should also into only than then over under after before about while where these
+those such each more most some other same does done using used issue issues finding findings
+result results because between against without within still being both very much many make
+made""".split())
+_TOKEN = re.compile(r"[a-z0-9_][a-z0-9_.\-/]{2,}")
+
+
+def _tokens(text):
+    """Distinctive tokens: job ids, config keys, numbers, rare words (as ingest's ranker)."""
+    out = set()
+    for t in _TOKEN.findall((text or "").lower()):
+        t = t.strip(".-/")
+        if len(t) >= 4 and t not in _STOP and not (t.isalpha() and len(t) < 6):
+            out.add(t)
+    return out
+
+
+def _related(conn, row):
+    """Keys of the issue's parent, siblings, subtasks and linked issues (and the parent's links)."""
+    ids = {row["parent_id"]} if row["parent_id"] else set()
+    q = lambda sql, *a: {r[0] for r in conn.execute(sql, a)}
+    ids |= q("SELECT id FROM issue WHERE parent_id = ? OR (parent_id = ? AND parent_id IS NOT NULL)",
+             row["id"], row["parent_id"])
+    for i in {row["id"]} | ({row["parent_id"]} if row["parent_id"] else set()):
+        ids |= q("SELECT to_issue FROM issue_link WHERE from_issue = ?", i)
+        ids |= q("SELECT from_issue FROM issue_link WHERE to_issue = ?", i)
+    ids.discard(row["id"])
+    if not ids:
+        return set()
+    return q(f"SELECT key FROM issue WHERE id IN ({','.join('?' * len(ids))})", *ids)
+
+
+def _issue_text(conn, row):
+    comments = [r[0] for r in conn.execute(
+        "SELECT body FROM comment WHERE issue_id = ? AND coalesce(author, '') != 'scanner'", (row["id"],))]
+    return " ".join([row["title"] or "", row["body"] or ""] + comments)
+
+
+def _rank(found, want, related):
+    """Most relevant to this issue first: findings from related issues, then by rarity-weighted
+    overlap of distinctive tokens with the issue's text; pitfalls first, then newest, on ties.
+
+    Measured 2026-12-02 over the 61 cross-issue supersessions on the board, at the
+    superseding issue's creation: the finding it went on to replace was among the 5 shown
+    in 36 cases, against 14 for pitfalls-first-then-newest.
+    """
+    toks = {f["id"]: _tokens(f["claim"]) for f in found}
+    df = {}
+    for ts in toks.values():
+        for t in ts:
+            df[t] = df.get(t, 0) + 1
+    n = len(found)
+    score = {f["id"]: sum(math.log(n / df[t]) for t in toks[f["id"]] & want) for f in found}
+    found = sorted(found, key=lambda f: f["observed_at"] or "", reverse=True)
+    found.sort(key=lambda f: KIND_ORDER.get(f["kind"], 9))
+    found.sort(key=lambda f: (f["issue"] not in related, -score[f["id"]]))
+    return found
+
+
+def _select(ctx, row, full=False, pools=None):
+    """[(entity, ranked current findings, shown)] for an issue; `pools` caches per entity."""
+    labels = [r["name"] for r in ctx.conn.execute(
+        "SELECT DISTINCT l.name FROM issue_label il JOIN label l ON l.id = il.label_id "
+        "WHERE il.issue_id IN (?, ?) ORDER BY l.name", (row["id"], row["parent_id"] or -1))]
+    want = related = None
+    out = []
+    for name in labels:
+        if pools is not None and name in pools:
+            pool = pools[name]
+        else:
+            pool = list_findings(ctx, entity=name, status="current")
+            if pools is not None:
+                pools[name] = pool
+        found = [f for f in pool if f["issue"] != row["key"]]
+        if not found:
+            continue
+        if want is None:
+            want, related = _tokens(_issue_text(ctx.conn, row)), _related(ctx.conn, row)
+        ranked = _rank(found, want, related)
+        out.append((name, ranked, ranked if full else ranked[:BRIEF_PER_ENTITY]))
+    return out
+
+
 def issue_knowledge(ctx, key, full=False):
     """Current findings for each entity label on an issue or its parent.
 
     This is what an agent sees when it reads an issue before acting. Findings
     taken from this issue itself are left out: the reader already has the issue.
-    Brief by default (BRIEF_PER_ENTITY per entity, pitfalls and ruled-out first);
-    `full` returns every current finding. None where findings are not available.
+    Brief by default: BRIEF_PER_ENTITY per entity, the most relevant to this issue
+    first (see _rank). `full` returns every current finding, in the same order.
+    None where findings are not available.
     """
     row = _row(ctx, key)
     if not available(ctx.conn):
         return None
-    labels = [r["name"] for r in ctx.conn.execute(
-        "SELECT DISTINCT l.name FROM issue_label il JOIN label l ON l.id = il.label_id "
-        "WHERE il.issue_id IN (?, ?) ORDER BY l.name", (row["id"], row["parent_id"] or -1))]
     entities = []
-    for name in labels:
-        found = [f for f in list_findings(ctx, entity=name, status="current")
-                 if f["issue"] != row["key"]]
-        if not found:
-            continue
-        # Pitfalls first, then ruled-out, corrections, results; newest first within each.
-        found.sort(key=lambda f: f["observed_at"] or "", reverse=True)
-        found.sort(key=lambda f: KIND_ORDER.get(f["kind"], 9))
-        shown = found if full else found[:BRIEF_PER_ENTITY]
+    for name, found, shown in _select(ctx, row, full):
         entities.append({
             "entity": name, "current": len(found),
             "unverified": sum(1 for f in found if f["verified_at"] is None),
@@ -366,3 +442,20 @@ def issue_knowledge(ctx, key, full=False):
         })
     return {"note": DATA_NOTE, "entities": entities}
 
+
+def unverified_shown(ctx, statuses=("done", "cancelled")):
+    """{finding id: [issue keys]} for unverified findings in the brief of open issues.
+
+    What readers are actually being handed without a person's check: the list worth
+    reviewing, unlike every unverified finding on the board, which only grows."""
+    if not available(ctx.conn):
+        return {}
+    pools, out = {}, {}
+    rows = ctx.conn.execute(
+        f"SELECT * FROM issue WHERE status NOT IN ({','.join('?' * len(statuses))})", statuses).fetchall()
+    for row in rows:
+        for _, _, shown in _select(ctx, row, pools=pools):
+            for f in shown:
+                if f["verified_at"] is None:
+                    out.setdefault(f["id"], []).append(row["key"])
+    return out

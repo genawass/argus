@@ -9,7 +9,8 @@ Findings lint -- is what the board has learned (tam/core/findings.py) still true
                      issue, name and source) that has since changed to a value
                      none of its numbers match
   entity_behind      an entity with issues closed since its newest finding
-  unconfirmed        a current finding older than N weeks nobody has verified
+  unverified_shown   an unverified finding that open issues' reads are handing out
+                     (the brief selection, tam/core/findings.py), most-shown first
   disputed           `disputed` pairs nobody has reviewed since they were linked
 
 Dataset provenance -- is each run reading the data it thinks it is? This is the
@@ -46,8 +47,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 
 from .clock import utcnow
+from .core import findings as findings_mod
 
-UNCONFIRMED_WEEKS = 12
 RECENT_DAYS = 14          # closed runs this recent are still checked
 LIMIT = 25                # per check, so one bad night cannot drown the digest
 
@@ -90,8 +91,7 @@ def run(svc, as_of=None, fs=None):
     cfg = svc.config
     return {
         "as_of": as_of,
-        "findings": findings_lint(svc.conn, as_of,
-                                  weeks=getattr(cfg, "finding_stale_weeks", UNCONFIRMED_WEEKS)),
+        "findings": findings_lint(svc.conn, as_of, shown=findings_mod.unverified_shown(svc)),
         "provenance": provenance_lint(svc.conn, as_of, getattr(cfg, "datasets", None) or {},
                                       getattr(cfg, "dataset_roots", None) or {}, fs),
     }
@@ -100,7 +100,7 @@ def run(svc, as_of=None, fs=None):
 # ------------------------------------------------------------------ findings
 
 
-def findings_lint(conn, as_of, weeks=UNCONFIRMED_WEEKS):
+def findings_lint(conn, as_of, shown=None):
     if not _has_table(conn, "finding"):
         return None          # schema not migrated here: say nothing rather than fail
     q = lambda sql, *a: conn.execute(sql, a).fetchall()
@@ -170,13 +170,17 @@ def findings_lint(conn, as_of, weeks=UNCONFIRMED_WEEKS):
             entity_behind.append({"entity": r["entity"], "last_finding": r["last"],
                                   "closed": len(closed), "issues": closed[:10]})
 
-    cutoff = _iso(_parse(as_of) - timedelta(weeks=weeks))
-    unconfirmed = [dict(r) for r in q(
-        "SELECT id AS finding, issue_key AS issue, claim, observed_at FROM finding "
-        "WHERE status='current' AND verified_at IS NULL AND observed_at < ? "
-        "ORDER BY observed_at LIMIT ?", cutoff, LIMIT)]
-    unconfirmed_total = q("SELECT count(*) AS n FROM finding WHERE status='current' "
-                          "AND verified_at IS NULL AND observed_at < ?", cutoff)[0]["n"]
+    # Unverified findings open issues are being shown (shown: {finding id: [issue keys]},
+    # from core.findings.unverified_shown). Not every unverified finding: that count only grows.
+    claims = {}
+    if shown:
+        marks = ",".join("?" * len(shown))
+        claims = {r["id"]: r for r in q(f"SELECT id, issue_key, claim FROM finding WHERE id IN ({marks})",
+                                        *shown)}
+    unverified_shown = sorted(
+        ({"finding": i, "issue": claims[i]["issue_key"], "claim": claims[i]["claim"],
+          "shown_on": sorted(keys)} for i, keys in (shown or {}).items() if i in claims),
+        key=lambda x: (-len(x["shown_on"]), x["finding"]))
 
     disputed = [dict(r) for r in q(
         "SELECT l.from_id AS a, l.to_id AS b, fa.claim AS a_claim, fb.claim AS b_claim, "
@@ -187,8 +191,8 @@ def findings_lint(conn, as_of, weeks=UNCONFIRMED_WEEKS):
         "ORDER BY l.created_at LIMIT ?", LIMIT)]
 
     return {"source_reopened": source_reopened, "metric_moved": metric_moved,
-            "entity_behind": entity_behind, "unconfirmed": unconfirmed,
-            "unconfirmed_total": unconfirmed_total, "unconfirmed_weeks": weeks,
+            "entity_behind": entity_behind, "unverified_shown": unverified_shown[:LIMIT],
+            "unverified_shown_total": len(unverified_shown),
             "disputed": disputed}
 
 
@@ -379,9 +383,10 @@ def render(lint):
         for x in f["disputed"]:
             rows.append(f"  F{x['a']} vs F{x['b']:<4} disputed, awaiting review: "
                         f"{_short(x['a_claim'], 50)} / {_short(x['b_claim'], 50)}")
-        if f["unconfirmed_total"]:
-            rows.append(f"  {f['unconfirmed_total']} current finding(s) older than "
-                        f"{f['unconfirmed_weeks']} weeks and never verified")
+        if f.get("unverified_shown_total"):
+            top = ", ".join(f"F{x['finding']} ({len(x['shown_on'])})" for x in f["unverified_shown"][:5])
+            rows.append(f"  {f['unverified_shown_total']} unverified finding(s) shown on open issues; "
+                        f"most shown: {top}")
         if rows:
             out += [f"## Knowledge lint ({len(rows)})", ""] + rows + [""]
     p = lint.get("provenance") or []

@@ -612,7 +612,7 @@ for a private cluster network, not for an untrusted one.
   "api_host": "127.0.0.1", "api_port": 8787 }
 ```
 
-The knowledge lint reads three more keys, all optional:
+The knowledge lint reads two more keys, both optional:
 
 ```json
 { "datasets": { "data/navy": {
@@ -621,8 +621,7 @@ The knowledge lint reads three more keys, all optional:
     "sha256": "<tools/dataset_fingerprint.py output>",
     "allowed": [], "deprecated": [] } },
   "dataset_roots": { "/workspace/data/detection": "/mnt/datasets/data/detection",
-                     "": "/mnt/datasets/data/detection" },
-  "finding_stale_weeks": 12 }
+                     "": "/mnt/datasets/data/detection" } }
 ```
 
 `TAM_HOME` (or `--home`) overrides the install root; `--db` overrides just the
