@@ -116,6 +116,32 @@ def issue_texts(W):
     return out
 
 
+def board_only(W, records, ids, api):
+    """Append findings added on the board directly (by a person, not by ingest) to `records`.
+
+    Without this, later steps never see them: a person's correction (F524, 2026-12-02) could
+    be contradicted by the next step that reads the issue it corrects. Only findings on
+    issues in the snapshot are taken; each gets the next ingest id and is mapped to its
+    board id, so it is never published back."""
+    keys = {p.stem for p in (Path(W) / "issues").glob("*.json")}
+    back = {v: k for k, v in ids.items()}
+    added = []
+    for f in sorted(api.get("/api/findings", {"status": ALL_STATUSES}), key=lambda f: f["id"]):
+        tid = int(str(f["id"]).lstrip("Ff"))
+        if tid in back or f["issue"] not in keys:
+            continue
+        fid = f"F{len(records) + 1}"
+        rec = {"id": fid, "entities": f["entities"], "kind": f["kind"], "claim": f["claim"],
+               "quote": f["quote"], "source": f["issue"], "settled_at": f["observed_at"],
+               "status": f["status"], "supersedes": [back[s] for s in f.get("supersedes") or []
+                                                     if s in back],
+               "checks": {"board_only": True, "tam_id": tid}}
+        records.append(rec)
+        ids[fid], back[tid] = tid, fid
+        added.append(fid)
+    return added
+
+
 def publish(W, records, api, generated_by, force=False, dry_run=False, log=print, adopt=False):
     state = read_json(W / "published.json") or {"api": os.environ.get("TAM_API_URL"),
                                                  "ids": {}, "links": []}
@@ -185,9 +211,20 @@ def publish(W, records, api, generated_by, force=False, dry_run=False, log=print
                 adopted.append(r["id"])
         if adopted:
             log(f"adopted {len(adopted)} status change(s) made on the board: {', '.join(adopted[:10])}")
+        imported = board_only(W, records, ids, api)
+        if imported:
+            state["ids"] = ids
+            # Their links are already on the board.
+            sent.update(k for k in link_keys(records) if k[0] in imported or k[1] in imported)
+            state["links"] = sorted(sent)
+            write_json(W / "published.json", state)
+            log(f"took in {len(imported)} finding(s) added directly on the board: "
+                f"{', '.join(imported[:10])}")
+            adopted += imported
     mismatches = [{"id": r["id"], "tam": f"F{ids[r['id']]}", "expected": r.get("status", "current"),
                    "got": status.get(ids[r["id"]])}
-                  for r in records if status.get(ids[r["id"]]) != r.get("status", "current")]
+                  for r in records if not (r.get("checks") or {}).get("board_only")
+                  and status.get(ids[r["id"]]) != r.get("status", "current")]
     for m in mismatches:
         log(f"status mismatch: {m['id']} (TAM {m['tam']}) expected {m['expected']}, got {m['got']}")
     log(f"verified {len(records) - len(mismatches)}/{len(records)} statuses on the board")
