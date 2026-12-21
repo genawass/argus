@@ -5,3 +5,4 @@ __pycache__/
 
 # Site-specific values kept out of git (the repo is public)
 *.local.json
+/graphify-out
