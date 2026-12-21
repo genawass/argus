@@ -125,8 +125,8 @@ _builtins_loaded = False
 def _ensure_builtins():
     global _builtins_loaded
     if not _builtins_loaded:
-        _builtins_loaded = True
         from . import builtin  # noqa: F401 - registers on import
+        _builtins_loaded = True
 
 
 def load_user_providers(directory):
